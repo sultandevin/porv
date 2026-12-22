@@ -10,7 +10,7 @@ import (
 	"porv/internal/workflow"
 )
 
-const ConformUsage = "Usage: porv conform --model <workflow.yaml> --trace <trace.json> [--strategy existential|multitrace|topological|timestamp] [--no-local] [--format text|json]"
+const ConformUsage = "Usage: porv conform --model <workflow.yaml> --trace <trace.json> [--strategy existential|multitrace|topological|timestamp|interval] [--bound-ns N] [--k K] [--no-local] [--format text|json]"
 
 type conformOutput struct {
 	Status    workflow.Verdict  `json:"status"`
@@ -27,7 +27,7 @@ type conformWorkflow struct {
 // Conform checks each workflow of a trace against a DFA model. Exit codes:
 // 0 all compatible, 1 any incompatible, 3 otherwise inconclusive, 2 input error.
 func Conform(args []string, out, stderr io.Writer) int {
-	options := map[string]string{"--strategy": "existential", "--format": "text"}
+	options := map[string]string{"--strategy": "existential", "--format": "text", "--bound-ns": "", "--k": "1"}
 	local := true
 	fail := func(err error) int {
 		fmt.Fprintln(stderr, "INPUT ERROR: "+err.Error())
@@ -40,7 +40,7 @@ func Conform(args []string, out, stderr io.Writer) int {
 			return 0
 		case "--no-local":
 			local = false
-		case "--model", "--trace", "--strategy", "--format":
+		case "--model", "--trace", "--strategy", "--format", "--bound-ns", "--k":
 			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "--") {
 				return fail(fmt.Errorf("missing value for %s. %s", a, ConformUsage))
 			}
@@ -71,6 +71,16 @@ func Conform(args []string, out, stderr io.Writer) int {
 		return fail(err)
 	}
 	strategy := options["--strategy"]
+	var bound int64
+	var k float64
+	if strategy == "interval" {
+		if _, err := fmt.Sscan(options["--bound-ns"], &bound); err != nil || bound < 0 {
+			return fail(fmt.Errorf("interval needs --bound-ns, a nonnegative clock-error bound in the trace's time unit"))
+		}
+		if _, err := fmt.Sscan(options["--k"], &k); err != nil || k < 0 {
+			return fail(fmt.Errorf("--k must be a nonnegative number"))
+		}
+	}
 	proj := workflow.NewProjections(d)
 	res := conformOutput{Model: m.Name, Strategy: strategy, Workflows: []conformWorkflow{}}
 	for _, o := range workflow.FromTrace(d, m.Correlation, t) {
@@ -85,6 +95,8 @@ func Conform(args []string, out, stderr io.Writer) int {
 			r = workflow.Topological(&o, d)
 		case "timestamp":
 			r = workflow.Timestamp(&o, d)
+		case "interval":
+			r = workflow.Interval(&o, d, func(workflow.Node) (int64, bool) { return bound, true }, k)
 		default:
 			return fail(fmt.Errorf("unknown strategy %s", strategy))
 		}
