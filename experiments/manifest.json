@@ -1,0 +1,16 @@
+{
+  "version": "pre-calibration-1",
+  "seed": 20261222,
+  "units": 30,
+  "n": [4, 8, 12, 16, 20],
+  "w": [1, 2, 4],
+  "states": 8,
+  "classes": ["all", "none", "mixed"],
+  "density": 1.0,
+  "maxTries": 5000,
+  "clock": {"unit": "microseconds", "meanGap": 20000, "resolution": 1000, "offsets": [0, 100000, 1000000, 300000000]},
+  "intervalK": [0, 0.5, 1, 2],
+  "limits": {"maxConfigs": 1000000, "timeoutMs": 10000},
+  "timing": {"warmup": 5, "reps": 30},
+  "suite": {"nMax": 8, "seedsPerCell": 20, "states": 4}
+}
