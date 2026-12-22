@@ -1,0 +1,79 @@
+{
+  "version": "final-1",
+  "seed": 2026122206,
+  "units": 30,
+  "n": [
+    4,
+    8,
+    12,
+    16,
+    20
+  ],
+  "w": [
+    1,
+    2,
+    4
+  ],
+  "states": 8,
+  "classes": [
+    "all",
+    "none",
+    "mixed"
+  ],
+  "density": 1.0,
+  "maxTries": 5000,
+  "clock": {
+    "unit": "microseconds",
+    "meanGap": 20000,
+    "resolution": 1000,
+    "offsets": [
+      0,
+      100000,
+      1000000,
+      300000000
+    ]
+  },
+  "intervalK": [
+    0,
+    0.5,
+    1,
+    2
+  ],
+  "limits": {
+    "maxConfigs": 1000000,
+    "timeoutMs": 10000
+  },
+  "timing": {
+    "warmup": 5,
+    "reps": 30
+  },
+  "suite": {
+    "nMax": 8,
+    "seedsPerCell": 20,
+    "states": 4
+  },
+  "frozen": "2026-12-22, after calibration-1 (seed 1) passed; pre-calibration manifest unchanged except version and seed",
+  "e4": {
+    "runsPerScenario": 30,
+    "scenarios": "all live scenarios in internal/shop/scenario.go",
+    "latencyMs": [
+      5,
+      20
+    ],
+    "offsetsMs": [
+      0,
+      100,
+      1000,
+      300000
+    ],
+    "resolutionMs": 1,
+    "intervalK": [
+      0,
+      0.5,
+      1,
+      2
+    ],
+    "derived": "S3 clock shifts on every run; S9 defects from each S2 run"
+  },
+  "machine": "cloud container used for calibration-1; specs recorded in environment.json of each run"
+}

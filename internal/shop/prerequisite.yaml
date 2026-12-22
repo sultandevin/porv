@@ -1,0 +1,17 @@
+name: shop-prerequisite
+correlation:
+  attribute: order.id
+events:
+  paid:
+    match:
+      name: payment.succeeded
+  shipped:
+    match:
+      name: shipping.started
+rules:
+  - id: pay_first
+    before: paid
+    after: shipped
+  - id: ship_once
+    event: shipped
+    max_occurrences: 1
