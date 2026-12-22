@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math/rand"
 	"net"
 	"net/http"
 	"os"
@@ -36,6 +37,9 @@ type Operation struct {
 	Scenario     string   `json:"scenario"`
 	Action       string   `json:"action,omitempty"` // payment: "fail" records a failed attempt
 	DelayMs      int      `json:"delayMs,omitempty"`
+	// LatencyMs is the [min, max] processing delay every service draws
+	// uniformly before it commits; the order service passes it on.
+	LatencyMs [2]int `json:"latencyMs"`
 }
 
 type Receipt struct {
@@ -146,11 +150,15 @@ func (s *service) commit(table, status string, event string, in Operation, actio
 }
 
 func (s *service) execute(ctx context.Context, in Operation) (Receipt, error) {
-	if in.DelayMs > 0 {
+	delay := in.DelayMs
+	if lo, hi := in.LatencyMs[0], in.LatencyMs[1]; hi > 0 && hi >= lo {
+		delay += lo + rand.Intn(hi-lo+1)
+	}
+	if delay > 0 {
 		select {
 		case <-ctx.Done():
 			return Receipt{}, ctx.Err()
-		case <-time.After(time.Duration(in.DelayMs) * time.Millisecond):
+		case <-time.After(time.Duration(delay) * time.Millisecond):
 		}
 	}
 	switch s.name {
