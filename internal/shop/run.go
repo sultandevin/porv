@@ -45,7 +45,15 @@ func ServiceCommand(ctx context.Context, args []string) (bool, error) {
 
 // Run starts the four services with fresh stores, executes one order, seals
 // every service, and reconciles the ledger against the export.
+// DefaultLatencyMs is the processing delay range each service draws from.
+var DefaultLatencyMs = [2]int{5, 20}
+
 func Run(ctx context.Context, scenario, output string, launch checkout.Launch) (res RunResult, err error) {
+	return RunWithLatency(ctx, scenario, output, launch, DefaultLatencyMs)
+}
+
+// RunWithLatency is Run with an explicit [min, max] service delay in ms.
+func RunWithLatency(ctx context.Context, scenario, output string, launch checkout.Launch, latency [2]int) (res RunResult, err error) {
 	if _, ok := Find(scenario); !ok {
 		return res, fmt.Errorf("unknown scenario %s", scenario)
 	}
@@ -116,7 +124,7 @@ func Run(ctx context.Context, scenario, output string, launch checkout.Launch) (
 		}
 	}
 	res.OrderID = checkout.RandomID()
-	in := Operation{OrderID: res.OrderID, TraceID: strings.ReplaceAll(checkout.RandomID(), "-", ""), Predecessors: []string{}, Scenario: scenario}
+	in := Operation{OrderID: res.OrderID, TraceID: strings.ReplaceAll(checkout.RandomID(), "-", ""), Predecessors: []string{}, Scenario: scenario, LatencyMs: latency}
 	if _, err = post(ctx, urls["order"], in); err != nil {
 		return res, err
 	}
@@ -178,6 +186,6 @@ func Run(ctx context.Context, scenario, output string, launch checkout.Launch) (
 	if err = checkout.WriteJSON(filepath.Join(dir, "trace.json"), res.Trace); err != nil {
 		return res, err
 	}
-	err = checkout.WriteJSON(filepath.Join(dir, "run.json"), map[string]any{"scenario": scenario, "orderId": res.OrderID, "complete": res.Complete, "reason": res.Reason, "ledger": res.Ledger})
+	err = checkout.WriteJSON(filepath.Join(dir, "run.json"), map[string]any{"latencyMs": latency, "scenario": scenario, "orderId": res.OrderID, "complete": res.Complete, "reason": res.Reason, "ledger": res.Ledger})
 	return res, err
 }

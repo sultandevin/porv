@@ -95,6 +95,7 @@ prerequisite rules run on every variant; the analysis script reports
 application-label matrices, the ten planned McNemar tests with Holm, and the
 interval risk–coverage grid.
 
-All services run on one host with no added latency, so business events are
-often less than 1 ms apart and the interval comparator abstains on most runs.
-Adding service latency is a design choice to settle before the official runs.
+Each service waits a uniform 5 to 20 ms before committing (`--latency-ms`,
+default `5,20`; `0,0` disables it). Without it, business events on one host
+land less than 1 ms apart and the interval comparator abstains on most runs.
+S7 adds 150 ms to payment on top of this so shipping commits first.

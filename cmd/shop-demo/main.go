@@ -43,9 +43,15 @@ func main() {
 	only := fs.String("scenarios", strings.Join(names, ","), "comma-separated scenarios for batch")
 	offsets := fs.String("offsets-ms", "0,100,1000,300000", "clock shifts in ms applied offline")
 	resolution := fs.Int64("resolution-ms", 1, "clock bound added to every shift, in ms")
+	latency := fs.String("latency-ms", "5,20", "min,max processing delay per service in ms; 0,0 disables")
 	fs.Parse(os.Args[2:])
+	var lat [2]int
+	if _, err := fmt.Sscanf(*latency, "%d,%d", &lat[0], &lat[1]); err != nil || lat[0] < 0 || lat[1] < lat[0] {
+		fmt.Fprintln(os.Stderr, "--latency-ms must be min,max with 0 <= min <= max")
+		os.Exit(2)
+	}
 	if os.Args[1] == "run" {
-		r, err := shop.Run(ctx, *scenario, *output, checkout.DefaultLaunch())
+		r, err := shop.RunWithLatency(ctx, *scenario, *output, checkout.DefaultLaunch(), lat)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
@@ -54,7 +60,7 @@ func main() {
 		fmt.Printf("%s complete=%v app_fault=%v %v\n%s\n", r.Scenario, r.Complete, fault, reasons, r.Dir)
 		return
 	}
-	cfg := shop.BatchConfig{Scenarios: strings.Split(*only, ","), Runs: *runs, Output: *output, Resolution: *resolution * 1_000_000, K: []float64{0, 0.5, 1, 2}}
+	cfg := shop.BatchConfig{Scenarios: strings.Split(*only, ","), Runs: *runs, Output: *output, Resolution: *resolution * 1_000_000, K: []float64{0, 0.5, 1, 2}, LatencyMs: lat}
 	for _, s := range strings.Split(*offsets, ",") {
 		v, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
 		if err != nil {

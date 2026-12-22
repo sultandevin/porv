@@ -41,6 +41,7 @@ type BatchConfig struct {
 	Offsets    []int64 // clock shifts in ns applied offline to payment (+), shipping (-), notification (+)
 	Resolution int64   // ns added to every clock bound
 	K          []float64
+	LatencyMs  [2]int
 }
 
 var shiftSign = map[string]int64{"order": 0, "payment": 1, "shipping": -1, "notification": 1}
@@ -137,7 +138,7 @@ func Batch(ctx context.Context, cfg BatchConfig, launch checkout.Launch, log fun
 		}
 		ok2 := 0
 		for unit := 0; unit < cfg.Runs; unit++ {
-			res, err := Run(ctx, name, filepath.Join(cfg.Output, "runs"), launch)
+			res, err := RunWithLatency(ctx, name, filepath.Join(cfg.Output, "runs"), launch, cfg.LatencyMs)
 			if err != nil {
 				log(fmt.Sprintf("%s run %d failed (recorded as an execution failure): %v", name, unit, err))
 				w.Write([]string{name, sc.Family, strconv.Itoa(unit), res.Dir, "base", "0", "", strconv.FormatBool(sc.AppFault), "", "", sc.Expect, "execution", "", "failed", err.Error()})
