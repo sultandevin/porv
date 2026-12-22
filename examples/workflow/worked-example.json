@@ -1,0 +1,9 @@
+{
+  "complete": true,
+  "events": [
+    {"id": "e1", "type": "order.created", "service": "order", "traceId": "T1", "spanId": "A", "correlation": {"order.id": "42"}, "timestamp": 120},
+    {"id": "e2", "type": "payment.succeeded", "service": "payment", "traceId": "T1", "spanId": "B", "correlation": {"order.id": "42"}, "timestamp": 410, "predecessors": ["e1"]},
+    {"id": "e3", "type": "shipping.started", "service": "shipping", "traceId": "T2", "spanId": "D", "correlation": {"order.id": "42"}, "timestamp": 250, "predecessors": ["e2"]},
+    {"id": "e4", "type": "notification.sent", "service": "notification", "traceId": "T3", "spanId": "E", "correlation": {"order.id": "42"}, "timestamp": 630, "predecessors": ["e2"]}
+  ]
+}

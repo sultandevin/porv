@@ -161,3 +161,10 @@ repository. A test checks that the embedded protocol matches the example protoco
 There is no streaming support, dashboard, automated instrumentation, or timestamp
 baseline. Reachability uses iterative graph traversal per query; worst-case
 performance within a large, connected workflow remains unbenchmarked.
+
+## Workflow conformance
+
+`porv conform` checks each workflow against a DFA model with existential
+semantics (accept when at least one causally compatible order is accepted),
+with the four comparators and the synthetic experiment runner. See
+[docs/conformance.md](docs/conformance.md).

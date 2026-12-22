@@ -14,6 +14,9 @@ import (
 const Usage = "Usage: porv verify --protocol <rules.yaml> --trace <trace.json> [--format text|json]"
 
 func Run(args []string, out, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "conform" {
+		return Conform(args[1:], out, stderr)
+	}
 	format := "text"
 	run := func() (int, error) {
 		if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") || len(args) == 2 && args[0] == "verify" && args[1] == "--help" {
