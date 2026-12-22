@@ -70,10 +70,102 @@ def fmt(x, digits=3):
     return str(x)
 
 
+def e4(run, report):
+    """E4: controlled application, application labels from the ledger."""
+    rows = list(csv.DictReader(open(run / "e4.csv")))
+    failed = [r for r in rows if r["strategy"] == "execution"]
+    base = [r for r in rows if r["variant"] == "base" and r["strategy"] != "execution" and (r["strategy"] != "interval" or r["k"] == "1")]
+    report.append("## E4 controlled application\n")
+    units = {(r["scenario"], r["unit"]) for r in base}
+    agree = sum(r["app_fault"] == r["app_fault_design"] for r in base if r["strategy"] == "existential")
+    report.append(f"{len(units)} fresh executions, {len(failed)} execution failures. The ledger oracle agreed with the scenario design on {agree} of {len(units)} executions.\n")
+    obs = [r for r in rows if r["strategy"] == "existential" and r["strategy"] != "execution"]
+    match = sum(r["verdict"] == r["observation_label"] for r in obs)
+    report.append(f"Existential verdict equals the enumeration label on {match} of {len(obs)} observations, all variants included.\n")
+    report.append("### Verdicts per scenario (base variant, interval k = 1)\n")
+    strategies = ["existential", "multitrace", "topological", "timestamp", "interval", "prerequisite"]
+    report.append("| Scenario | App fault | " + " | ".join(strategies) + " |\n| --- | --- |" + " --- |" * len(strategies))
+    by = defaultdict(lambda: defaultdict(lambda: defaultdict(int)))
+    fault_of = {}
+    for r in base:
+        by[r["scenario"]][r["strategy"]][r["verdict"]] += 1
+        fault_of[r["scenario"]] = r["app_fault"]
+    short = {"compatible": "acc", "incompatible": "rej", "inconclusive": "abs"}
+    for sc in sorted(by):
+        cells = []
+        for st in strategies:
+            cells.append(", ".join(f"{short[v]} {n}" for v, n in sorted(by[sc][st].items())))
+        report.append(f"| {sc} | {fault_of[sc]} | " + " | ".join(cells) + " |")
+    # Application-label matrices and the ten planned McNemar tests.
+    report.append("\n### Application-fault detection (alarm = incompatible)\n")
+    report.append("| Strategy | TP | FP | FN | TN | Abstain | Coverage | FPR [95% CI] | FNR [95% CI] |\n| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- |")
+    per = defaultdict(dict)
+    for r in base:
+        per[(r["scenario"], r["unit"])][r["strategy"]] = r
+    for st in strategies:
+        rs = [d[st] for d in per.values() if st in d]
+        tp = sum(r["app_fault"] == "true" and r["verdict"] == "incompatible" for r in rs)
+        fp = sum(r["app_fault"] == "false" and r["verdict"] == "incompatible" for r in rs)
+        fn = sum(r["app_fault"] == "true" and r["verdict"] == "compatible" for r in rs)
+        tn = sum(r["app_fault"] == "false" and r["verdict"] == "compatible" for r in rs)
+        ab = len(rs) - tp - fp - fn - tn
+        fpr = fp / (fp + tn) if fp + tn else None
+        fnr = fn / (fn + tp) if fn + tp else None
+        flo, fhi = clopper_pearson(fp, fp + tn)
+        nlo, nhi = clopper_pearson(fn, fn + tp)
+        report.append(f"| {st} | {tp} | {fp} | {fn} | {tn} | {ab} | {(len(rs) - ab) / len(rs):.3f} | {fmt(fpr)} [{fmt(flo)}, {fmt(fhi)}] | {fmt(fnr)} [{fmt(nlo)}, {fmt(nhi)}] |")
+    tests = []
+    for comp in ["multitrace", "topological", "timestamp", "interval", "prerequisite"]:
+        for cls in ["false", "true"]:
+            b = c = eligible = excluded = 0
+            for d in per.values():
+                e, x = d.get("existential"), d.get(comp)
+                if not e or not x or e["app_fault"] != cls:
+                    continue
+                if "inconclusive" in (e["verdict"], x["verdict"]):
+                    excluded += 1
+                    continue
+                eligible += 1
+                want = "incompatible" if cls == "true" else "compatible"
+                ec, xc = e["verdict"] == want, x["verdict"] == want
+                b += ec and not xc
+                c += xc and not ec
+            tests.append([comp, "faulty" if cls == "true" else "correct", eligible, excluded, b, c, mcnemar_exact(b, c)])
+    for t, adj in zip(tests, holm([t[6] for t in tests])):
+        t.append(adj)
+    with open(run / "e4_mcnemar.csv", "w", newline="") as f:
+        out = csv.writer(f)
+        out.writerow(["comparator", "app_class", "eligible", "excluded", "existential_only_correct", "comparator_only_correct", "p_exact", "p_holm"])
+        out.writerows(tests)
+    report.append("\n### Planned McNemar tests on application labels (exact, two-sided, Holm over 10)\n")
+    report.append("| Comparator | App class | Eligible | Excluded | Only existential correct | Only comparator correct | p | p (Holm) |\n| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |")
+    for t in tests:
+        report.append(f"| {t[0]} | {t[1]} | {t[2]} | {t[3]} | {t[4]} | {t[5]} | {fmt(t[6], 4)} | {fmt(t[7], 4)} |")
+    # Interval risk-coverage over clock shifts and k.
+    report.append("\n### Interval comparator risk and coverage on application labels\n")
+    report.append("| Shift (ms) | k | Inputs | Decided | Coverage | Risk |\n| ---: | ---: | ---: | ---: | ---: | ---: |")
+    grid = defaultdict(list)
+    for r in rows:
+        if r["strategy"] == "interval" and r["variant"] in ("base", "s3-clock-shift"):
+            grid[(int(r["offset_ns"]) // 1_000_000, float(r["k"]))].append(r)
+    for (off, k), rs in sorted(grid.items()):
+        dec = [r for r in rs if r["verdict"] != "inconclusive"]
+        wrong = sum((r["verdict"] == "incompatible") != (r["app_fault"] == "true") for r in dec)
+        risk = fmt(wrong / len(dec)) if dec else "undefined"
+        report.append(f"| {off} | {k:g} | {len(rs)} | {len(dec)} | {len(dec) / len(rs):.3f} | {risk} |")
+    report.append("")
+
+
 def main(run):
     run = Path(run)
-    rows = list(csv.DictReader(open(run / "decisions.csv")))
     report = [f"# Conformance experiment report\n\nRun: `{run.name}`\n"]
+    if (run / "e4.csv").exists():
+        e4(run, report)
+    if not (run / "decisions.csv").exists():
+        (run / "report.md").write_text("\n".join(report) + "\n")
+        print(run / "report.md")
+        return
+    rows = list(csv.DictReader(open(run / "decisions.csv")))
 
     # E1
     suite = run / "suite.csv"
