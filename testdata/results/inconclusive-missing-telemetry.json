@@ -1,0 +1,18 @@
+{
+  "status": "inconclusive",
+  "protocol": "checkout",
+  "correlationAttribute": "order.id",
+  "issues": [],
+  "workflows": [
+    {
+      "correlationKey": "ORD-123",
+      "status": "inconclusive",
+      "issues": [
+        "Rule ship_at_most_once: an incomplete export cannot prove the maximum occurrence bound",
+        "Unresolved causal reference e2 -> e4"
+      ],
+      "violations": [],
+      "events": []
+    }
+  ]
+}

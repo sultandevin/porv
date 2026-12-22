@@ -1,0 +1,17 @@
+{
+  "status": "inconclusive",
+  "protocol": "checkout",
+  "correlationAttribute": "order.id",
+  "issues": [],
+  "workflows": [
+    {
+      "correlationKey": "ORD-123",
+      "status": "inconclusive",
+      "issues": [
+        "Causal graph contains a cycle"
+      ],
+      "violations": [],
+      "events": []
+    }
+  ]
+}

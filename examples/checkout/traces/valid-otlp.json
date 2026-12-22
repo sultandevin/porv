@@ -1,0 +1,109 @@
+{
+  "porv": {
+    "complete": true
+  },
+  "resourceSpans": [
+    {
+      "resource": {
+        "attributes": [
+          {
+            "key": "service.name",
+            "value": {
+              "stringValue": "checkout-example"
+            }
+          }
+        ]
+      },
+      "scopeSpans": [
+        {
+          "spans": [
+            {
+              "traceId": "0123456789abcdef0123456789abcdef",
+              "spanId": "0000000000000001",
+              "name": "order.created",
+              "startTimeUnixNano": "1000",
+              "attributes": [
+                {
+                  "key": "order.id",
+                  "value": {
+                    "stringValue": "ORD-123"
+                  }
+                }
+              ]
+            },
+            {
+              "traceId": "0123456789abcdef0123456789abcdef",
+              "spanId": "0000000000000002",
+              "name": "payment.succeeded",
+              "startTimeUnixNano": "2000",
+              "attributes": [
+                {
+                  "key": "order.id",
+                  "value": {
+                    "stringValue": "ORD-123"
+                  }
+                }
+              ],
+              "parentSpanId": "0000000000000001"
+            },
+            {
+              "traceId": "0123456789abcdef0123456789abcdef",
+              "spanId": "0000000000000003",
+              "name": "stock.reserved",
+              "startTimeUnixNano": "3000",
+              "attributes": [
+                {
+                  "key": "order.id",
+                  "value": {
+                    "stringValue": "ORD-123"
+                  }
+                }
+              ],
+              "parentSpanId": "0000000000000001"
+            },
+            {
+              "traceId": "0123456789abcdef0123456789abcdef",
+              "spanId": "0000000000000004",
+              "name": "order.shipped",
+              "startTimeUnixNano": "4000",
+              "attributes": [
+                {
+                  "key": "order.id",
+                  "value": {
+                    "stringValue": "ORD-123"
+                  }
+                }
+              ],
+              "links": [
+                {
+                  "traceId": "0123456789abcdef0123456789abcdef",
+                  "spanId": "0000000000000002",
+                  "attributes": [
+                    {
+                      "key": "porv.causal",
+                      "value": {
+                        "boolValue": true
+                      }
+                    }
+                  ]
+                },
+                {
+                  "traceId": "0123456789abcdef0123456789abcdef",
+                  "spanId": "0000000000000003",
+                  "attributes": [
+                    {
+                      "key": "porv.causal",
+                      "value": {
+                        "boolValue": true
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

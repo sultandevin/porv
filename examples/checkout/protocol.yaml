@@ -1,0 +1,26 @@
+name: checkout
+correlation:
+  attribute: order.id
+events:
+  order_created:
+    match:
+      name: order.created
+  payment_succeeded:
+    match:
+      name: payment.succeeded
+  stock_reserved:
+    match:
+      name: stock.reserved
+  order_shipped:
+    match:
+      name: order.shipped
+rules:
+  - id: payment_before_shipping
+    before: payment_succeeded
+    after: order_shipped
+  - id: stock_before_shipping
+    before: stock_reserved
+    after: order_shipped
+  - id: ship_at_most_once
+    event: order_shipped
+    max_occurrences: 1

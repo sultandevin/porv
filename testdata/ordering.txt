@@ -1,0 +1,11 @@
+INVALID  checkout
+
+INVALID  order.id=ORD-123
+Rule: payment_before_shipping
+Reason: order.shipped (e4) has no causal predecessor matching payment.succeeded
+Relevant events:
+  e1  order.created  order-service
+  e3  stock.reserved  stock-service
+  e4  order.shipped  order-service
+Related but unordered:
+  e2  payment.succeeded  payment-service

@@ -1,0 +1,58 @@
+{
+  "complete": true,
+  "events": [
+    {
+      "id": "e1",
+      "type": "order.created",
+      "service": "order-service",
+      "traceId": "checkout-trace",
+      "spanId": "e1",
+      "correlation": {
+        "order.id": "ORD-123"
+      },
+      "predecessors": [],
+      "timestamp": 1
+    },
+    {
+      "id": "e2",
+      "type": "payment.succeeded",
+      "service": "payment-service",
+      "traceId": "checkout-trace",
+      "spanId": "e2",
+      "correlation": {},
+      "predecessors": [
+        "e1"
+      ],
+      "timestamp": 2
+    },
+    {
+      "id": "e3",
+      "type": "stock.reserved",
+      "service": "stock-service",
+      "traceId": "checkout-trace",
+      "spanId": "e3",
+      "correlation": {
+        "order.id": "ORD-123"
+      },
+      "predecessors": [
+        "e1"
+      ],
+      "timestamp": 3
+    },
+    {
+      "id": "e4",
+      "type": "order.shipped",
+      "service": "order-service",
+      "traceId": "checkout-trace",
+      "spanId": "e4",
+      "correlation": {
+        "order.id": "ORD-123"
+      },
+      "predecessors": [
+        "e2",
+        "e3"
+      ],
+      "timestamp": 4
+    }
+  ]
+}

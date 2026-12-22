@@ -1,0 +1,36 @@
+{
+  "status": "invalid",
+  "protocol": "checkout",
+  "correlationAttribute": "order.id",
+  "issues": [],
+  "workflows": [
+    {
+      "correlationKey": "ORD-123",
+      "status": "invalid",
+      "issues": [],
+      "violations": [
+        {
+          "ruleId": "ship_at_most_once",
+          "kind": "occurrence",
+          "message": "order.shipped occurred 2 times; maximum is 1",
+          "witnessEventIds": [
+            "e4",
+            "e5"
+          ]
+        }
+      ],
+      "events": [
+        {
+          "id": "e4",
+          "type": "order.shipped",
+          "service": "order-service"
+        },
+        {
+          "id": "e5",
+          "type": "order.shipped",
+          "service": "order-service"
+        }
+      ]
+    }
+  ]
+}
