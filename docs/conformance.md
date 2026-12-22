@@ -67,3 +67,34 @@ and version before the official corpus, as the freeze sequence requires.
   random sign (service `s0` is the reference), ±1 ms jitter, bound = |offset| + 1 ms.
 - Classes are defined by extension counts: `all` and `none` are the
   swap-invariant cases, `mixed` has accepted and rejected extensions.
+
+## Controlled application (E4)
+
+`cmd/shop-demo` runs the four services of Bab III (order, payment, shipping,
+notification) as separate processes with separate SQLite stores. Each service
+records business events as OTLP spans with `order.id` and `porv.predecessors`,
+and appends each committed action to its own ledger file. The ledger is the
+application oracle (`AppFacts`: payment succeeded before every shipment by the
+shared host clock, exactly one shipment and one notification, no failed attempt
+after success). Completeness is asserted only when every ledger action appears
+in the export and no exporter reports loss.
+
+```sh
+CGO_ENABLED=1 go build -o bin/shop-demo ./cmd/shop-demo
+./bin/shop-demo run --scenario s7-unordered-prerequisite
+./bin/shop-demo batch --runs 30 --output .evaluation-runs/e4
+python3 -I experiments/analysis/analyze.py .evaluation-runs/e4
+```
+
+Live scenarios: S1, S2, S4, S5, S6, S7, S8 and three S11 variants. Derived
+offline from each run: S3 clock shifts (0, ±100 ms, ±1 s, ±5 min; payment and
+notification +, shipping −), and from S2 runs the S9 defects (missing
+correlation, broken reference, cycle). S10 is covered by the synthetic mixed
+class. Every strategy, the interval comparator at k ∈ {0, 0.5, 1, 2} and the
+prerequisite rules run on every variant; the analysis script reports
+application-label matrices, the ten planned McNemar tests with Holm, and the
+interval risk–coverage grid.
+
+All services run on one host with no added latency, so business events are
+often less than 1 ms apart and the interval comparator abstains on most runs.
+Adding service latency is a design choice to settle before the official runs.
