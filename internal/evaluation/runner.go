@@ -145,93 +145,129 @@ func Evaluate(ctx context.Context, options Options, launch checkout.Launch) (res
 		return result, err
 	}
 	for _, scenario := range checkout.Scenarios {
-		var source string
-		for repeat := 1; repeat <= options.Repeats; repeat++ {
-			start := time.Now()
-			run, e := checkout.Run(ctx, scenario, filepath.Join(dir, "runs"), launch)
-			if e != nil {
-				return result, e
-			}
-			matched := run.Result.Status == checkout.Expected(scenario)
-			r.Accuracy.Runs = append(
-				r.Accuracy.Runs,
-				AccuracyRun{
-					scenario,
-					repeat,
-					checkout.Expected(scenario),
-					run.Result.Status,
-					matched,
-					float64(time.Since(start)) / float64(time.Millisecond),
-					run.Directory,
-				},
-			)
-			if source == "" {
-				source = filepath.Join(run.Directory, "trace.json")
-			}
-		}
-		data, e := os.ReadFile(source)
+		source, e := r.runAccuracy(ctx, scenario, dir, launch)
 		if e != nil {
 			return result, e
 		}
-		trace, e := traces.ParseTrace(data)
-		if e != nil {
+		if e = r.runScaling(ctx, scenario, source, dir, launch); e != nil {
 			return result, e
-		}
-		for _, copies := range uniqueSizes(options.Sizes) {
-			scaled, e := ScaleTrace(trace, copies)
-			if e != nil {
-				return result, e
-			}
-			path := filepath.Join(dir, "corpus", fmt.Sprintf("%s-%d.json", scenario, copies))
-			if e = checkout.WriteJSON(path, scaled); e != nil {
-				return result, e
-			}
-			for repeat := 1; repeat <= options.Repeats; repeat++ {
-				if e = ctx.Err(); e != nil {
-					return result, e
-				}
-				workerCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
-				command := launch.Command("_worker", path)
-				var out, stderr bytes.Buffer
-				command.Stdout = &out
-				command.Stderr = &stderr
-				if e = command.Start(); e != nil {
-					cancel()
-					return result, e
-				}
-				done := make(chan error, 1)
-				go func() { done <- command.Wait() }()
-				select {
-				case e = <-done:
-				case <-workerCtx.Done():
-					_ = command.Process.Kill()
-					<-done
-					e = workerCtx.Err()
-				}
-				cancel()
-				if e != nil {
-					return result, fmt.Errorf("Benchmark worker failed: %w: %s", e, stderr.String())
-				}
-				var m Measurement
-				if e = json.Unmarshal(out.Bytes(), &m); e != nil {
-					return result, e
-				}
-				if e = m.Validate(); e != nil {
-					return result, e
-				}
-				r.Scaling = append(
-					r.Scaling,
-					Sample{
-						m,
-						scenario,
-						copies,
-						repeat,
-						m.Status == checkout.Expected(scenario) && m.Workflows == copies,
-					},
-				)
-			}
 		}
 	}
+	r.summarize()
+	if err = checkout.WriteJSON(filepath.Join(dir, "report.json"), r); err != nil {
+		return result, err
+	}
+	if err = writeCSV(filepath.Join(dir, "samples.csv"), r.Scaling); err != nil {
+		return result, err
+	}
+	if err = os.WriteFile(filepath.Join(dir, "report.md"), []byte(markdown(r)), 0o644); err != nil {
+		return result, err
+	}
+	result.Report = r
+	return result, nil
+}
+
+// runAccuracy runs one scenario Repeats times, appends each verdict to the
+// report and returns the path of the first recorded trace.
+func (r *Report) runAccuracy(
+	ctx context.Context,
+	scenario, dir string,
+	launch checkout.Launch,
+) (source string, err error) {
+	expected := checkout.Expected(scenario)
+	for repeat := 1; repeat <= r.Config.Repeats; repeat++ {
+		start := time.Now()
+		run, err := checkout.Run(ctx, scenario, filepath.Join(dir, "runs"), launch)
+		if err != nil {
+			return "", err
+		}
+		r.Accuracy.Runs = append(r.Accuracy.Runs, AccuracyRun{
+			Scenario:  scenario,
+			Repeat:    repeat,
+			Expected:  expected,
+			Actual:    run.Result.Status,
+			Matched:   run.Result.Status == expected,
+			ElapsedMS: float64(time.Since(start)) / float64(time.Millisecond),
+			Directory: run.Directory,
+		})
+		if source == "" {
+			source = filepath.Join(run.Directory, "trace.json")
+		}
+	}
+	return source, nil
+}
+
+// runScaling scales one recorded trace to every configured size and appends
+// Repeats fresh-process measurements per size to the report.
+func (r *Report) runScaling(ctx context.Context, scenario, source, dir string, launch checkout.Launch) error {
+	data, err := os.ReadFile(source)
+	if err != nil {
+		return err
+	}
+	trace, err := traces.ParseTrace(data)
+	if err != nil {
+		return err
+	}
+	for _, copies := range uniqueSizes(r.Config.Sizes) {
+		scaled, err := ScaleTrace(trace, copies)
+		if err != nil {
+			return err
+		}
+		path := filepath.Join(dir, "corpus", fmt.Sprintf("%s-%d.json", scenario, copies))
+		if err := checkout.WriteJSON(path, scaled); err != nil {
+			return err
+		}
+		for repeat := 1; repeat <= r.Config.Repeats; repeat++ {
+			m, err := runWorker(ctx, path, launch)
+			if err != nil {
+				return err
+			}
+			r.Scaling = append(r.Scaling, Sample{
+				Measurement: m,
+				Scenario:    scenario,
+				Copies:      copies,
+				Repeat:      repeat,
+				Matched:     m.Status == checkout.Expected(scenario) && m.Workflows == copies,
+			})
+		}
+	}
+	return nil
+}
+
+// runWorker measures one trace file in a fresh process, for at most 60 s.
+func runWorker(ctx context.Context, path string, launch checkout.Launch) (m Measurement, err error) {
+	if err = ctx.Err(); err != nil {
+		return m, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	command := launch.Command("_worker", path)
+	var out, stderr bytes.Buffer
+	command.Stdout = &out
+	command.Stderr = &stderr
+	if err = command.Start(); err != nil {
+		return m, err
+	}
+	done := make(chan error, 1)
+	go func() { done <- command.Wait() }()
+	select {
+	case err = <-done:
+	case <-ctx.Done():
+		_ = command.Process.Kill()
+		<-done
+		err = ctx.Err()
+	}
+	if err != nil {
+		return m, fmt.Errorf("Benchmark worker failed: %w: %s", err, stderr.String())
+	}
+	if err = json.Unmarshal(out.Bytes(), &m); err != nil {
+		return m, err
+	}
+	return m, m.Validate()
+}
+
+// summarize fills the accuracy totals and clears Passed on any mismatch.
+func (r *Report) summarize() {
 	r.Accuracy.Total = len(r.Accuracy.Runs)
 	for _, row := range r.Accuracy.Runs {
 		if row.Matched {
@@ -244,17 +280,6 @@ func Evaluate(ctx context.Context, options Options, launch checkout.Launch) (res
 	for _, row := range r.Scaling {
 		r.Passed = r.Passed && row.Matched
 	}
-	if err = checkout.WriteJSON(filepath.Join(dir, "report.json"), r); err != nil {
-		return result, err
-	}
-	if err = writeCSV(filepath.Join(dir, "samples.csv"), r.Scaling); err != nil {
-		return result, err
-	}
-	if err = os.WriteFile(filepath.Join(dir, "report.md"), []byte(markdown(r)), 0o644); err != nil {
-		return result, err
-	}
-	result.Report = r
-	return result, nil
 }
 
 func writeCSV(path string, samples []Sample) error {

@@ -224,7 +224,7 @@ func (c Clock) Apply(cs *Case, seed int64) map[string]int64 {
 				}
 			}
 			offsets[n.Service] = off
-			bounds[n.Service] = abs(off) + c.Resolution
+			bounds[n.Service] = max(off, -off) + c.Resolution
 		}
 		jitter := int64(0)
 		if c.Resolution > 0 {
@@ -234,11 +234,4 @@ func (c Clock) Apply(cs *Case, seed int64) map[string]int64 {
 		n.HasTime = true
 	}
 	return bounds
-}
-
-func abs(x int64) int64 {
-	if x < 0 {
-		return -x
-	}
-	return x
 }

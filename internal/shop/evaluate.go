@@ -5,10 +5,12 @@ import (
 	_ "embed"
 	"encoding/csv"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strconv"
+	"strings"
 
 	"porv/internal/checkout"
 	"porv/internal/cli"
@@ -108,6 +110,34 @@ func observationLabel(o *workflow.Observation, d *workflow.DFA) string {
 	return "incompatible"
 }
 
+// variant is one offline version of a recorded trace.
+type variant struct {
+	name   string
+	offset int64
+	trace  traces.Trace
+	expect string
+}
+
+// variants derives the clock shifts (S3) of a run and, for a complete S2 run,
+// its evidence defects (S9).
+func variants(sc Scenario, complete bool, t traces.Trace, offsets []int64) []variant {
+	out := []variant{}
+	for _, off := range offsets {
+		label := "base"
+		if off != 0 {
+			label = "s3-clock-shift"
+		}
+		out = append(out, variant{label, off, shifted(t, off), sc.Expect})
+	}
+	if sc.Name == "s2-concurrent" && complete {
+		ds := defects(t)
+		for _, name := range slices.Sorted(maps.Keys(ds)) {
+			out = append(out, variant{name, 0, ds[name], "inconclusive"})
+		}
+	}
+	return out
+}
+
 // Batch runs every scenario Runs times with fresh processes and writes e4.csv:
 // one row per (run, variant, strategy).
 func Batch(ctx context.Context, cfg BatchConfig, launch checkout.Launch, log func(string)) error {
@@ -115,7 +145,6 @@ func Batch(ctx context.Context, cfg BatchConfig, launch checkout.Launch, log fun
 	if err != nil {
 		return err
 	}
-	proj := workflow.NewProjections(d)
 	prereq, err := protocols.ParseProtocol(prerequisiteSource)
 	if err != nil {
 		return err
@@ -128,188 +157,123 @@ func Batch(ctx context.Context, cfg BatchConfig, launch checkout.Launch, log fun
 		return err
 	}
 	defer f.Close()
-	w := csv.NewWriter(f)
-	defer w.Flush()
-	w.Write(
-		[]string{
-			"scenario",
-			"family",
-			"unit",
-			"run_dir",
-			"variant",
-			"offset_ns",
-			"app_fault",
-			"app_fault_design",
-			"app_reasons",
-			"observation_label",
-			"expected_label",
-			"strategy",
-			"k",
-			"verdict",
-			"reason",
-		},
-	)
+	b := batch{cfg: cfg, dfa: d, proj: workflow.NewProjections(d), prereq: prereq, w: csv.NewWriter(f)}
+	if err := b.w.Write([]string{
+		"scenario", "family", "unit", "run_dir", "variant", "offset_ns", "app_fault", "app_fault_design",
+		"app_reasons", "observation_label", "expected_label", "strategy", "k", "verdict", "reason",
+	}); err != nil {
+		return err
+	}
 	for _, name := range cfg.Scenarios {
 		sc, ok := Find(name)
 		if !ok {
 			return fmt.Errorf("unknown scenario %s", name)
 		}
-		ok2 := 0
+		succeeded := 0
 		for unit := 0; unit < cfg.Runs; unit++ {
 			res, err := RunWithLatency(ctx, name, filepath.Join(cfg.Output, "runs"), launch, cfg.LatencyMs)
 			if err != nil {
 				log(fmt.Sprintf("%s run %d failed (recorded as an execution failure): %v", name, unit, err))
-				w.Write(
-					[]string{
-						name,
-						sc.Family,
-						strconv.Itoa(unit),
-						res.Dir,
-						"base",
-						"0",
-						"",
-						strconv.FormatBool(sc.AppFault),
-						"",
-						"",
-						sc.Expect,
-						"execution",
-						"",
-						"failed",
-						err.Error(),
-					},
-				)
-				continue
+				err = b.recordFailure(sc, unit, res.Dir, err)
+			} else {
+				succeeded++
+				err = b.evaluate(sc, unit, res)
 			}
-			ok2++
-			fault, reasons := AppFacts(append([]LedgerEntry{}, res.Ledger...))
-			data, _ := cli.JSON(res.Trace, false)
-			t, err := traces.ParseTrace(data)
 			if err != nil {
 				return err
 			}
-			variants := []struct {
-				name   string
-				offset int64
-				t      traces.Trace
-				expect string
-			}{}
-			for _, off := range cfg.Offsets {
-				label := "base"
-				if off != 0 {
-					label = "s3-clock-shift"
-				}
-				variants = append(variants, struct {
-					name   string
-					offset int64
-					t      traces.Trace
-					expect string
-				}{label, off, shifted(t, off), sc.Expect})
-			}
-			if name == "s2-concurrent" && res.Complete {
-				keys := []string{}
-				ds := defects(t)
-				for k := range ds {
-					keys = append(keys, k)
-				}
-				sort.Strings(keys)
-				for _, k := range keys {
-					variants = append(variants, struct {
-						name   string
-						offset int64
-						t      traces.Trace
-						expect string
-					}{k, 0, ds[k], "inconclusive"})
-				}
-			}
-			for _, v := range variants {
-				obs := workflow.FromTrace(d, "order.id", v.t)
-				var o *workflow.Observation
-				for i := range obs {
-					if obs[i].Key == res.OrderID {
-						o = &obs[i]
-					}
-				}
-				if o == nil {
-					// The defect removed the only correlated business events.
-					o = &workflow.Observation{
-						Key:      res.OrderID,
-						Complete: false,
-						Issues:   []string{"no correlated events"},
-					}
-				}
-				label := observationLabel(o, d)
-				bound := func(n workflow.Node) (int64, bool) {
-					s, ok := shiftSign[n.Service]
-					if !ok {
-						return 0, false
-					}
-					return abs(s*v.offset) + cfg.Resolution, true
-				}
-				row := func(strategy, k string, r workflow.Result) {
-					w.Write(
-						[]string{
-							name,
-							sc.Family,
-							strconv.Itoa(unit),
-							res.Dir,
-							v.name,
-							strconv.FormatInt(v.offset, 10),
-							strconv.FormatBool(fault),
-							strconv.FormatBool(sc.AppFault),
-							joinReasons(reasons),
-							label,
-							v.expect,
-							strategy,
-							k,
-							string(r.Verdict),
-							r.Reason,
-						},
-					)
-				}
-				row(
-					"existential",
-					"",
-					workflow.Check(
-						o,
-						d,
-						workflow.Options{Limits: workflow.DefaultLimits, LocalCheck: true, Projections: proj},
-					),
-				)
-				row("existential_nolocal", "", workflow.Check(o, d, workflow.Options{Limits: workflow.DefaultLimits}))
-				row("multitrace", "", workflow.Multitrace(o, d, workflow.DefaultLimits))
-				row("topological", "", workflow.Topological(o, d))
-				row("timestamp", "", workflow.Timestamp(o, d))
-				for _, k := range cfg.K {
-					row("interval", strconv.FormatFloat(k, 'f', -1, 64), workflow.Interval(o, d, bound, k))
-				}
-				pr := verification.Verify(prereq, v.t)
-				verdict := map[verification.Status]workflow.Verdict{verification.Valid: workflow.Compatible, verification.Invalid: workflow.Incompatible, verification.Inconclusive: workflow.Inconclusive}[pr.Status]
-				row(
-					"prerequisite",
-					"",
-					workflow.Result{Verdict: verdict, Reason: "prerequisite rules: " + string(pr.Status)},
-				)
+			// Flush per run so a failed write stops the batch.
+			b.w.Flush()
+			if err := b.w.Error(); err != nil {
+				return err
 			}
 		}
-		log(fmt.Sprintf("%s: %d/%d runs", name, ok2, cfg.Runs))
+		log(fmt.Sprintf("%s: %d/%d runs", name, succeeded, cfg.Runs))
+	}
+	return f.Close()
+}
+
+// batch holds what every run of one Batch call shares.
+type batch struct {
+	cfg    BatchConfig
+	dfa    *workflow.DFA
+	proj   workflow.Projections
+	prereq protocols.Protocol
+	w      *csv.Writer
+}
+
+func (b batch) recordFailure(sc Scenario, unit int, dir string, cause error) error {
+	return b.w.Write([]string{
+		sc.Name, sc.Family, strconv.Itoa(unit), dir, "base", "0", "", strconv.FormatBool(sc.AppFault),
+		"", "", sc.Expect, "execution", "", "failed", cause.Error(),
+	})
+}
+
+// evaluate writes the rows of one successful run: every strategy on every
+// variant of its trace.
+func (b batch) evaluate(sc Scenario, unit int, res RunResult) error {
+	fault, reasons := AppFacts(append([]LedgerEntry{}, res.Ledger...))
+	data, err := cli.JSON(res.Trace, false)
+	if err != nil {
+		return err
+	}
+	t, err := traces.ParseTrace(data)
+	if err != nil {
+		return err
+	}
+	for _, v := range variants(sc, res.Complete, t, b.cfg.Offsets) {
+		o := b.observe(v.trace, res.OrderID)
+		label := observationLabel(o, b.dfa)
+		for _, s := range b.strategies(o, v) {
+			r := s.Run()
+			if err := b.w.Write([]string{
+				sc.Name, sc.Family, strconv.Itoa(unit), res.Dir, v.name, strconv.FormatInt(v.offset, 10),
+				strconv.FormatBool(fault), strconv.FormatBool(sc.AppFault), strings.Join(reasons, "; "),
+				label, v.expect, s.Name, s.K, string(r.Verdict), r.Reason,
+			}); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }
 
-func abs(x int64) int64 {
-	if x < 0 {
-		return -x
+// observe returns the observation of one order.
+func (b batch) observe(t traces.Trace, orderID string) *workflow.Observation {
+	for _, o := range workflow.FromTrace(b.dfa, "order.id", t) {
+		if o.Key == orderID {
+			return &o
+		}
 	}
-	return x
+	// The defect removed the only correlated business events.
+	return &workflow.Observation{Key: orderID, Complete: false, Issues: []string{"no correlated events"}}
 }
 
-func joinReasons(r []string) string {
-	s := ""
-	for i, x := range r {
-		if i > 0 {
-			s += "; "
+// strategies lists every E4 strategy for one variant: the shared ones plus the
+// prerequisite rules.
+func (b batch) strategies(o *workflow.Observation, v variant) []workflow.Strategy {
+	bound := func(n workflow.Node) (int64, bool) {
+		sign, ok := shiftSign[n.Service]
+		if !ok {
+			return 0, false
 		}
-		s += x
+		shift := sign * v.offset
+		return max(shift, -shift) + b.cfg.Resolution, true
 	}
-	return s
+	out := workflow.UntimedStrategies(o, b.dfa, b.proj, workflow.DefaultLimits)
+	out = append(out, workflow.TimedStrategies(o, b.dfa, bound, b.cfg.K)...)
+	return append(out, workflow.Strategy{
+		Name: "prerequisite",
+		Run:  func() workflow.Result { return prerequisiteResult(b.prereq, v.trace) },
+	})
+}
+
+func prerequisiteResult(p protocols.Protocol, t traces.Trace) workflow.Result {
+	status := verification.Verify(p, t).Status
+	verdicts := map[verification.Status]workflow.Verdict{
+		verification.Valid:        workflow.Compatible,
+		verification.Invalid:      workflow.Incompatible,
+		verification.Inconclusive: workflow.Inconclusive,
+	}
+	return workflow.Result{Verdict: verdicts[status], Reason: "prerequisite rules: " + string(status)}
 }

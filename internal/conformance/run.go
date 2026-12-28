@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"porv/internal/synth"
@@ -245,106 +246,14 @@ func Corpus(m Manifest, dir string, log func(string)) error {
 	if err != nil {
 		return err
 	}
-	lim := m.limits()
+	run := corpusRun{m: m, dec: dec, tim: tim, cells: cells, log: log}
 	for _, n := range m.N {
 		for _, w := range m.W {
 			for _, class := range m.Classes {
-				cell := fmt.Sprintf("n%02d-w%d-%s", n, w, class)
-				if w > n || w == 1 && class == synth.ClassMixed {
-					cells.row(
-						cell,
-						n,
-						w,
-						class,
-						"inapplicable",
-						"width exceeds n or width one has a single extension",
-						0,
-					)
-					continue
+				c := cell{name: fmt.Sprintf("n%02d-w%d-%s", n, w, class), n: n, w: w, class: class}
+				if err := run.cell(c); err != nil {
+					return err
 				}
-				generated := 0
-				for unit := 0; unit < m.Units; unit++ {
-					seed := m.Seed + int64(
-						n,
-					)*10_000_000 + int64(
-						w,
-					)*1_000_000 + int64(
-						classIndex(class),
-					)*100_000 + int64(
-						unit,
-					)
-					c, err := synth.Generate(
-						synth.Spec{N: n, W: w, States: m.States, Class: class, Density: m.Density, Seed: seed},
-						m.MaxTries,
-					)
-					if err != nil {
-						log(fmt.Sprintf("%s unit %d: %v", cell, unit, err))
-						continue
-					}
-					generated++
-					proj := workflow.NewProjections(c.DFA)
-					base := []any{cell, unit, n, w, m.States, class, c.Label, c.Accepted, c.Total}
-					// Timestamp-independent strategies: one decision per unit.
-					main := workflow.Check(
-						c.Obs,
-						c.DFA,
-						workflow.Options{Limits: lim, LocalCheck: true, Projections: proj},
-					)
-					noLocal := workflow.Check(c.Obs, c.DFA, workflow.Options{Limits: lim})
-					mt := workflow.Multitrace(c.Obs, c.DFA, lim)
-					topo := workflow.Topological(c.Obs, c.DFA)
-					for _, r := range []struct {
-						name string
-						res  workflow.Result
-					}{{"existential", main}, {"existential_nolocal", noLocal}, {"multitrace", mt}, {"topological", topo}} {
-						dec.row(append(base, "", r.name, "", r.res.Verdict, r.res.Reason, r.res.Configurations)...)
-					}
-					// Timestamp strategies: one derived variant per clock offset.
-					for oi, off := range m.Clock.Offsets {
-						clock := synth.Clock{MeanGap: m.Clock.MeanGap, Offset: off, Resolution: m.Clock.Resolution}
-						bounds := clock.Apply(c, seed*31+int64(oi))
-						ts := workflow.Timestamp(c.Obs, c.DFA)
-						dec.row(append(base, off, "timestamp", "", ts.Verdict, ts.Reason, 0)...)
-						for _, k := range m.K {
-							iv := workflow.Interval(
-								c.Obs,
-								c.DFA,
-								func(nd workflow.Node) (int64, bool) { b, ok := bounds[nd.Service]; return b, ok },
-								k,
-							)
-							dec.row(append(base, off, "interval", k, iv.Verdict, iv.Reason, 0)...)
-						}
-					}
-					// E3 timing on the zero-offset variant.
-					clock := synth.Clock{MeanGap: m.Clock.MeanGap, Resolution: m.Clock.Resolution}
-					bounds := clock.Apply(c, seed*31)
-					for _, s := range strategies(c, proj, lim, bounds) {
-						r, times := measure(s.run, m.Timing.Warmup, m.Timing.Reps)
-						tim.row(
-							cell,
-							unit,
-							n,
-							w,
-							m.States,
-							class,
-							s.name,
-							r.Verdict,
-							r.Configurations,
-							q(times, 0.5),
-							q(times, 0.25),
-							q(times, 0.75),
-							times[0],
-							times[len(times)-1],
-							len(times),
-						)
-					}
-				}
-				status := "ok"
-				if generated < m.Units {
-					status = "short"
-				}
-				cells.row(cell, n, w, class, status, "", generated)
-				log(fmt.Sprintf("%s: %d/%d units", cell, generated, m.Units))
 			}
 		}
 	}
@@ -356,26 +265,101 @@ func Corpus(m Manifest, dir string, log func(string)) error {
 	return nil
 }
 
-type strategy struct {
-	name string
-	run  func() workflow.Result
+// cell is one (n, w, class) combination of the main profile.
+type cell struct {
+	name  string
+	n, w  int
+	class string
 }
 
-func strategies(c *synth.Case, proj workflow.Projections, lim workflow.Limits, bounds map[string]int64) []strategy {
-	bound := func(nd workflow.Node) (int64, bool) { b, ok := bounds[nd.Service]; return b, ok }
-	return []strategy{
-		{"existential", func() workflow.Result {
-			return workflow.Check(c.Obs, c.DFA, workflow.Options{Limits: lim, LocalCheck: true, Projections: proj})
-		}},
-		{
-			"existential_nolocal",
-			func() workflow.Result { return workflow.Check(c.Obs, c.DFA, workflow.Options{Limits: lim}) },
-		},
-		{"multitrace", func() workflow.Result { return workflow.Multitrace(c.Obs, c.DFA, lim) }},
-		{"topological", func() workflow.Result { return workflow.Topological(c.Obs, c.DFA) }},
-		{"timestamp", func() workflow.Result { return workflow.Timestamp(c.Obs, c.DFA) }},
-		{"interval", func() workflow.Result { return workflow.Interval(c.Obs, c.DFA, bound, 1) }},
+// corpusRun holds what every cell of one Corpus call shares.
+type corpusRun struct {
+	m               Manifest
+	dec, tim, cells *writer
+	log             func(string)
+}
+
+// cell generates and evaluates every unit of one cell.
+func (r corpusRun) cell(c cell) error {
+	if c.w > c.n || c.w == 1 && c.class == synth.ClassMixed {
+		reason := "width exceeds n or width one has a single extension"
+		return r.cells.row(c.name, c.n, c.w, c.class, "inapplicable", reason, 0)
 	}
+	generated := 0
+	for unit := 0; unit < r.m.Units; unit++ {
+		seed := r.m.Seed + int64(10_000_000*c.n+1_000_000*c.w+100_000*classIndex(c.class)+unit)
+		cs, err := synth.Generate(
+			synth.Spec{N: c.n, W: c.w, States: r.m.States, Class: c.class, Density: r.m.Density, Seed: seed},
+			r.m.MaxTries,
+		)
+		if err != nil {
+			r.log(fmt.Sprintf("%s unit %d: %v", c.name, unit, err))
+			continue
+		}
+		generated++
+		untimed := workflow.UntimedStrategies(cs.Obs, cs.DFA, workflow.NewProjections(cs.DFA), r.m.limits())
+		if err := r.decide(c, unit, cs, seed, untimed); err != nil {
+			return err
+		}
+		if err := r.time(c, unit, cs, seed, untimed); err != nil {
+			return err
+		}
+	}
+	status := "ok"
+	if generated < r.m.Units {
+		status = "short"
+	}
+	r.log(fmt.Sprintf("%s: %d/%d units", c.name, generated, r.m.Units))
+	return r.cells.row(c.name, c.n, c.w, c.class, status, "", generated)
+}
+
+// decide writes the E2 rows of one unit: one decision per untimed strategy,
+// then one per timed strategy and clock offset.
+func (r corpusRun) decide(c cell, unit int, cs *synth.Case, seed int64, untimed []workflow.Strategy) error {
+	write := func(offset any, strategies []workflow.Strategy) error {
+		for _, s := range strategies {
+			res := s.Run()
+			if err := r.dec.row(
+				c.name, unit, c.n, c.w, r.m.States, c.class, cs.Label, cs.Accepted, cs.Total,
+				offset, s.Name, s.K, res.Verdict, res.Reason, res.Configurations,
+			); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := write("", untimed); err != nil {
+		return err
+	}
+	for i, offset := range r.m.Clock.Offsets {
+		if err := write(offset, r.timed(cs, offset, seed*31+int64(i), r.m.K)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// time writes the E3 rows of one unit, on its zero-offset clock variant.
+func (r corpusRun) time(c cell, unit int, cs *synth.Case, seed int64, untimed []workflow.Strategy) error {
+	for _, s := range append(untimed, r.timed(cs, 0, seed*31, []float64{1})...) {
+		res, times := measure(s.Run, r.m.Timing.Warmup, r.m.Timing.Reps)
+		if err := r.tim.row(
+			c.name, unit, c.n, c.w, r.m.States, c.class, s.Name, res.Verdict, res.Configurations,
+			q(times, 0.5), q(times, 0.25), q(times, 0.75), times[0], times[len(times)-1], len(times),
+		); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// timed stamps the case with a clock variant and returns the strategies that
+// read those timestamps. Run them before stamping the same case again.
+func (r corpusRun) timed(cs *synth.Case, offset, seed int64, ks []float64) []workflow.Strategy {
+	clock := synth.Clock{MeanGap: r.m.Clock.MeanGap, Offset: offset, Resolution: r.m.Clock.Resolution}
+	bounds := clock.Apply(cs, seed)
+	bound := func(n workflow.Node) (int64, bool) { b, ok := bounds[n.Service]; return b, ok }
+	return workflow.TimedStrategies(cs.Obs, cs.DFA, bound, ks)
 }
 
 func measure(run func() workflow.Result, warmup, reps int) (workflow.Result, []int64) {
@@ -420,32 +404,10 @@ func cpuModel() string {
 	if err != nil {
 		return ""
 	}
-	for _, line := range splitLines(string(b)) {
-		if len(line) > 10 && line[:10] == "model name" {
-			for i := range line {
-				if line[i] == ':' {
-					return trim(line[i+1:])
-				}
-			}
+	for line := range strings.Lines(string(b)) {
+		if key, value, ok := strings.Cut(line, ":"); ok && strings.TrimSpace(key) == "model name" {
+			return strings.TrimSpace(value)
 		}
 	}
 	return ""
-}
-
-func splitLines(s string) []string {
-	out, start := []string{}, 0
-	for i := range s {
-		if s[i] == '\n' {
-			out = append(out, s[start:i])
-			start = i + 1
-		}
-	}
-	return out
-}
-
-func trim(s string) string {
-	for len(s) > 0 && (s[0] == ' ' || s[0] == '\t') {
-		s = s[1:]
-	}
-	return s
 }
