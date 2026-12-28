@@ -177,7 +177,17 @@ func Generate(s Spec, maxTries int) (*Case, error) {
 		if accepted == 0 {
 			label = workflow.Incompatible
 		}
-		return &Case{Spec: s, Obs: o, DFA: d, Width: s.W, Accepted: accepted, Total: total, Label: label, Order: append([]int{}, perm...), Tries: try}, nil
+		return &Case{
+			Spec:     s,
+			Obs:      o,
+			DFA:      d,
+			Width:    s.W,
+			Accepted: accepted,
+			Total:    total,
+			Label:    label,
+			Order:    append([]int{}, perm...),
+			Tries:    try,
+		}, nil
 	}
 	return nil, fmt.Errorf("no graph with width %d and class %s after %d tries", s.W, s.Class, maxTries)
 }

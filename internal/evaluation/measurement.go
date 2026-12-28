@@ -39,6 +39,7 @@ func rss() (uint64, error) {
 	pages, err := strconv.ParseUint(fields[1], 10, 64)
 	return pages * uint64(os.Getpagesize()), err
 }
+
 func Measure(path string) (Measurement, error) {
 	var m Measurement
 	data, err := os.ReadFile(path)
@@ -76,11 +77,27 @@ func Measure(path string) (Measurement, error) {
 	if err != nil {
 		return m, err
 	}
-	return Measurement{result.Status, len(t.Events), len(result.Workflows), ms, rssBefore, rssAfter, before.HeapAlloc, after.HeapAlloc, len(b)}, nil
+	return Measurement{
+		result.Status,
+		len(t.Events),
+		len(result.Workflows),
+		ms,
+		rssBefore,
+		rssAfter,
+		before.HeapAlloc,
+		after.HeapAlloc,
+		len(b),
+	}, nil
 }
 
 func (m Measurement) Validate() error {
-	if m.Status != verification.Valid && m.Status != verification.Invalid && m.Status != verification.Inconclusive || m.Events < 0 || m.Workflows < 0 || m.VerifyMS < 0 || math.IsNaN(m.VerifyMS) || math.IsInf(m.VerifyMS, 0) || m.ExplanationBytes < 0 {
+	if m.Status != verification.Valid && m.Status != verification.Invalid && m.Status != verification.Inconclusive ||
+		m.Events < 0 ||
+		m.Workflows < 0 ||
+		m.VerifyMS < 0 ||
+		math.IsNaN(m.VerifyMS) ||
+		math.IsInf(m.VerifyMS, 0) ||
+		m.ExplanationBytes < 0 {
 		return fmt.Errorf("Invalid worker measurement")
 	}
 	return nil

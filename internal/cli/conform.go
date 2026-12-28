@@ -75,7 +75,9 @@ func Conform(args []string, out, stderr io.Writer) int {
 	var k float64
 	if strategy == "interval" {
 		if _, err := fmt.Sscan(options["--bound-ns"], &bound); err != nil || bound < 0 {
-			return fail(fmt.Errorf("interval needs --bound-ns, a nonnegative clock-error bound in the trace's time unit"))
+			return fail(
+				fmt.Errorf("interval needs --bound-ns, a nonnegative clock-error bound in the trace's time unit"),
+			)
 		}
 		if _, err := fmt.Sscan(options["--k"], &k); err != nil || k < 0 {
 			return fail(fmt.Errorf("--k must be a nonnegative number"))
@@ -88,7 +90,11 @@ func Conform(args []string, out, stderr io.Writer) int {
 		var r workflow.Result
 		switch strategy {
 		case "existential":
-			r = workflow.Check(&o, d, workflow.Options{Limits: workflow.DefaultLimits, LocalCheck: local, Projections: proj})
+			r = workflow.Check(
+				&o,
+				d,
+				workflow.Options{Limits: workflow.DefaultLimits, LocalCheck: local, Projections: proj},
+			)
 		case "multitrace":
 			r = workflow.Multitrace(&o, d, workflow.DefaultLimits)
 		case "topological":

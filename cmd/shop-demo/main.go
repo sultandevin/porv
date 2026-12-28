@@ -33,7 +33,11 @@ func main() {
 		names = append(names, s.Name)
 	}
 	if len(os.Args) < 2 || (os.Args[1] != "run" && os.Args[1] != "batch") {
-		fmt.Fprintf(os.Stderr, "Usage: shop-demo run --scenario <%s> | shop-demo batch [--runs 30] [--output dir]\n", strings.Join(names, "|"))
+		fmt.Fprintf(
+			os.Stderr,
+			"Usage: shop-demo run --scenario <%s> | shop-demo batch [--runs 30] [--output dir]\n",
+			strings.Join(names, "|"),
+		)
 		os.Exit(2)
 	}
 	fs := flag.NewFlagSet(os.Args[1], flag.ExitOnError)
@@ -60,7 +64,14 @@ func main() {
 		fmt.Printf("%s complete=%v app_fault=%v %v\n%s\n", r.Scenario, r.Complete, fault, reasons, r.Dir)
 		return
 	}
-	cfg := shop.BatchConfig{Scenarios: strings.Split(*only, ","), Runs: *runs, Output: *output, Resolution: *resolution * 1_000_000, K: []float64{0, 0.5, 1, 2}, LatencyMs: lat}
+	cfg := shop.BatchConfig{
+		Scenarios:  strings.Split(*only, ","),
+		Runs:       *runs,
+		Output:     *output,
+		Resolution: *resolution * 1_000_000,
+		K:          []float64{0, 0.5, 1, 2},
+		LatencyMs:  lat,
+	}
 	for _, s := range strings.Split(*offsets, ",") {
 		v, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
 		if err != nil {

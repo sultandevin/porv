@@ -73,10 +73,17 @@ func (t *telemetry) record(name string, in Operation, drop bool) string {
 	for _, p := range in.Predecessors {
 		values = append(values, map[string]string{"stringValue": p})
 	}
-	span := checkout.Span{TraceID: in.TraceID, SpanID: spanID, Name: name, Start: ts, End: ts, Attributes: []checkout.Attribute{
-		{Key: "order.id", Value: map[string]any{"stringValue": in.OrderID}},
-		{Key: "porv.predecessors", Value: map[string]any{"arrayValue": map[string]any{"values": values}}},
-	}}
+	span := checkout.Span{
+		TraceID: in.TraceID,
+		SpanID:  spanID,
+		Name:    name,
+		Start:   ts,
+		End:     ts,
+		Attributes: []checkout.Attribute{
+			{Key: "order.id", Value: map[string]any{"stringValue": in.OrderID}},
+			{Key: "porv.predecessors", Value: map[string]any{"arrayValue": map[string]any{"values": values}}},
+		},
+	}
 	if drop {
 		t.dropped++
 	} else {
@@ -87,7 +94,9 @@ func (t *telemetry) record(name string, in Operation, drop bool) string {
 
 func (t *telemetry) export() checkout.Export {
 	e := checkout.Export{ResourceSpans: []checkout.ResourceSpans{{
-		Resource:   checkout.Resource{Attributes: []checkout.Attribute{{Key: "service.name", Value: map[string]any{"stringValue": t.service}}}},
+		Resource: checkout.Resource{
+			Attributes: []checkout.Attribute{{Key: "service.name", Value: map[string]any{"stringValue": t.service}}},
+		},
 		ScopeSpans: []checkout.Scope{{Spans: append([]checkout.Span{}, t.spans...)}},
 	}}}
 	e.Porv.DroppedEvents = t.dropped
@@ -141,7 +150,14 @@ func (s *service) commit(table, status string, event string, in Operation, actio
 	drop := in.Scenario == "s8-telemetry-loss" && event == "payment.succeeded"
 	id := s.tel.record(event, in, drop)
 	s.seq++
-	entry := LedgerEntry{Service: s.name, Action: action, OrderID: in.OrderID, EventID: id, HostTimeNs: time.Now().UnixNano(), Seq: s.seq}
+	entry := LedgerEntry{
+		Service:    s.name,
+		Action:     action,
+		OrderID:    in.OrderID,
+		EventID:    id,
+		HostTimeNs: time.Now().UnixNano(),
+		Seq:        s.seq,
+	}
 	b, _ := json.Marshal(entry)
 	if _, err := s.ledger.Write(append(b, '\n')); err != nil {
 		return "", err

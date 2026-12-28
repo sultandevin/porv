@@ -53,7 +53,12 @@ func Run(ctx context.Context, scenario, output string, launch checkout.Launch) (
 }
 
 // RunWithLatency is Run with an explicit [min, max] service delay in ms.
-func RunWithLatency(ctx context.Context, scenario, output string, launch checkout.Launch, latency [2]int) (res RunResult, err error) {
+func RunWithLatency(
+	ctx context.Context,
+	scenario, output string,
+	launch checkout.Launch,
+	latency [2]int,
+) (res RunResult, err error) {
 	if _, ok := Find(scenario); !ok {
 		return res, fmt.Errorf("unknown scenario %s", scenario)
 	}
@@ -124,7 +129,13 @@ func RunWithLatency(ctx context.Context, scenario, output string, launch checkou
 		}
 	}
 	res.OrderID = checkout.RandomID()
-	in := Operation{OrderID: res.OrderID, TraceID: strings.ReplaceAll(checkout.RandomID(), "-", ""), Predecessors: []string{}, Scenario: scenario, LatencyMs: latency}
+	in := Operation{
+		OrderID:      res.OrderID,
+		TraceID:      strings.ReplaceAll(checkout.RandomID(), "-", ""),
+		Predecessors: []string{},
+		Scenario:     scenario,
+		LatencyMs:    latency,
+	}
 	if _, err = post(ctx, urls["order"], in); err != nil {
 		return res, err
 	}
@@ -186,6 +197,16 @@ func RunWithLatency(ctx context.Context, scenario, output string, launch checkou
 	if err = checkout.WriteJSON(filepath.Join(dir, "trace.json"), res.Trace); err != nil {
 		return res, err
 	}
-	err = checkout.WriteJSON(filepath.Join(dir, "run.json"), map[string]any{"latencyMs": latency, "scenario": scenario, "orderId": res.OrderID, "complete": res.Complete, "reason": res.Reason, "ledger": res.Ledger})
+	err = checkout.WriteJSON(
+		filepath.Join(dir, "run.json"),
+		map[string]any{
+			"latencyMs": latency,
+			"scenario":  scenario,
+			"orderId":   res.OrderID,
+			"complete":  res.Complete,
+			"reason":    res.Reason,
+			"ledger":    res.Ledger,
+		},
+	)
 	return res, err
 }

@@ -8,9 +8,11 @@ import (
 	"strings"
 )
 
-var hexID = regexp.MustCompile(`^[0-9a-fA-F]+$`)
-var digits = regexp.MustCompile(`^\d+$`)
-var signedDigits = regexp.MustCompile(`^-?\d+$`)
+var (
+	hexID        = regexp.MustCompile(`^[0-9a-fA-F]+$`)
+	digits       = regexp.MustCompile(`^\d+$`)
+	signedDigits = regexp.MustCompile(`^-?\d+$`)
+)
 
 func otlpID(v any, length int) string {
 	s := str(v, false)
@@ -19,6 +21,7 @@ func otlpID(v any, length int) string {
 	}
 	return strings.ToLower(s)
 }
+
 func timestamp(m map[string]any, k string) any {
 	v, ok := m[k]
 	if !ok {
@@ -74,6 +77,7 @@ func anyValue(v any) any {
 	}
 	return nil
 }
+
 func attributes(m map[string]any, key string) map[string]any {
 	out := map[string]any{}
 	for _, v := range optArray(m, key) {
@@ -86,6 +90,7 @@ func attributes(m map[string]any, key string) map[string]any {
 	}
 	return out
 }
+
 func merge(a, b map[string]any) map[string]any {
 	out := map[string]any{}
 	for k, v := range a {
@@ -96,6 +101,7 @@ func merge(a, b map[string]any) map[string]any {
 	}
 	return out
 }
+
 func correlation(a map[string]any) map[string]string {
 	out := map[string]string{}
 	for k, v := range a {
@@ -105,6 +111,7 @@ func correlation(a map[string]any) map[string]string {
 	}
 	return out
 }
+
 func explicit(a map[string]any) []string {
 	out := []string{}
 	if v, ok := a["porv.predecessors"]; ok {
@@ -114,6 +121,7 @@ func explicit(a map[string]any) []string {
 	}
 	return out
 }
+
 func semanticType(name string, a map[string]any) string {
 	for _, k := range []string{"event.type", "app.event.name"} {
 		if v, ok := a[k]; ok && v != nil {
@@ -122,6 +130,7 @@ func semanticType(name string, a map[string]any) string {
 	}
 	return name
 }
+
 func adaptOTLP(m map[string]any) Trace {
 	t := Trace{Events: []Event{}, Issues: []string{}}
 	if v, ok := m["porv"]; ok {
@@ -174,7 +183,16 @@ func adaptOTLP(m map[string]any) Trace {
 					}
 				}
 				// Validate every counter even when an earlier counter is nonzero.
-				da, de, dl := dropped(span, "droppedAttributesCount"), dropped(span, "droppedEventsCount"), dropped(span, "droppedLinksCount")
+				da, de, dl := dropped(
+					span,
+					"droppedAttributesCount",
+				), dropped(
+					span,
+					"droppedEventsCount",
+				), dropped(
+					span,
+					"droppedLinksCount",
+				)
 				if da || de || dl {
 					t.Issues = append(t.Issues, fmt.Sprintf("Span %s reports dropped telemetry", id))
 				}
@@ -186,7 +204,20 @@ func adaptOTLP(m map[string]any) Trace {
 				if parent != nil {
 					a["otel.parentSpanId"] = parent
 				}
-				t.Events = append(t.Events, Event{id, semanticType(name, merged), service, traceID, spanID, correlation(merged), a, start, predecessors})
+				t.Events = append(
+					t.Events,
+					Event{
+						id,
+						semanticType(name, merged),
+						service,
+						traceID,
+						spanID,
+						correlation(merged),
+						a,
+						start,
+						predecessors,
+					},
+				)
 				previous := id
 				for i, v := range optArray(span, "events") {
 					event := object(v)
@@ -198,7 +229,20 @@ func adaptOTLP(m map[string]any) Trace {
 					if dropped(event, "droppedAttributesCount") {
 						t.Issues = append(t.Issues, fmt.Sprintf("Event %s reports dropped attributes", eid))
 					}
-					t.Events = append(t.Events, Event{eid, semanticType(name, ea), service, traceID, spanID, correlation(combined), combined, ts, append([]string{previous}, explicit(ea)...)})
+					t.Events = append(
+						t.Events,
+						Event{
+							eid,
+							semanticType(name, ea),
+							service,
+							traceID,
+							spanID,
+							correlation(combined),
+							combined,
+							ts,
+							append([]string{previous}, explicit(ea)...),
+						},
+					)
 					previous = eid
 				}
 			}

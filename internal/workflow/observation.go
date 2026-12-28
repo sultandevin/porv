@@ -43,6 +43,7 @@ func (b Bitset) Or(o Bitset) {
 		b[i] |= o[i]
 	}
 }
+
 func (b Bitset) Count() (n int) {
 	for _, w := range b {
 		n += bits.OnesCount64(w)

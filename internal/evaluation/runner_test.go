@@ -27,16 +27,19 @@ func mustRead(t *testing.T, path string) []byte {
 	}
 	return b
 }
+
 func equal(t *testing.T, got, want any) {
 	t.Helper()
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %#v, want %#v", got, want)
 	}
 }
+
 func exampleProtocol(t *testing.T) string {
 	t.Helper()
 	return string(mustRead(t, "../../examples/checkout/protocol.yaml"))
 }
+
 func protocol(t *testing.T) protocols.Protocol {
 	t.Helper()
 	p, e := protocols.ParseProtocol(exampleProtocol(t))
@@ -45,6 +48,7 @@ func protocol(t *testing.T) protocols.Protocol {
 	}
 	return p
 }
+
 func fixture(t *testing.T, name string) traces.Trace {
 	t.Helper()
 	trace, e := traces.ParseTrace(mustRead(t, "../../examples/checkout/traces/"+name+".json"))
@@ -53,6 +57,7 @@ func fixture(t *testing.T, name string) traces.Trace {
 	}
 	return trace
 }
+
 func TestMain(m *testing.M) {
 	for i, arg := range os.Args {
 		if arg == "--" {
@@ -64,6 +69,7 @@ func TestMain(m *testing.M) {
 	}
 	os.Exit(m.Run())
 }
+
 func helper(ctx context.Context, args []string) int {
 	if handled, err := checkout.ServiceCommand(ctx, args); handled {
 		if err != nil {
@@ -84,14 +90,20 @@ func helper(ctx context.Context, args []string) int {
 	}
 	return 2
 }
+
 func testLaunch() checkout.Launch {
 	path, _ := os.Executable()
 	return checkout.Launch{Executable: path, Prefix: []string{"--"}}
 }
+
 func TestEvaluation(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	result, err := evaluation.Evaluate(ctx, evaluation.Options{Repeats: 1, Sizes: []int{1, 2}, Output: t.TempDir()}, testLaunch())
+	result, err := evaluation.Evaluate(
+		ctx,
+		evaluation.Options{Repeats: 1, Sizes: []int{1, 2}, Output: t.TempDir()},
+		testLaunch(),
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,6 +129,7 @@ func TestEvaluation(t *testing.T) {
 	}
 	mustRead(t, filepath.Join(result.Directory, "report.json"))
 }
+
 func TestInvalidEvaluationSettings(t *testing.T) {
 	for _, options := range []evaluation.Options{{Repeats: 0, Sizes: []int{1}, Output: t.TempDir()}, {Repeats: 1, Sizes: []int{0}, Output: t.TempDir()}, {Repeats: 1, Sizes: []int{}, Output: t.TempDir()}} {
 		if _, err := evaluation.Evaluate(context.Background(), options, testLaunch()); err == nil {
@@ -126,6 +139,7 @@ func TestInvalidEvaluationSettings(t *testing.T) {
 		equal(t, len(files), 0)
 	}
 }
+
 func TestMedian(t *testing.T) {
 	for _, v := range []struct {
 		in  []float64

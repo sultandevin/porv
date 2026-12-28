@@ -91,6 +91,7 @@ func Median(values []float64) (float64, error) {
 	}
 	return (s[i-1] + s[i]) / 2, nil
 }
+
 func uniqueSizes(s []int) []int {
 	seen := map[int]bool{}
 	out := []int{}
@@ -102,6 +103,7 @@ func uniqueSizes(s []int) []int {
 	}
 	return out
 }
+
 func Evaluate(ctx context.Context, options Options, launch checkout.Launch) (result Result, err error) {
 	if err = options.Validate(); err != nil {
 		return result, err
@@ -111,11 +113,22 @@ func Evaluate(ctx context.Context, options Options, launch checkout.Launch) (res
 		return result, err
 	}
 	dir := filepath.Join(root, checkout.RandomID())
-	if err = os.MkdirAll(filepath.Join(dir, "corpus"), 0755); err != nil {
+	if err = os.MkdirAll(filepath.Join(dir, "corpus"), 0o755); err != nil {
 		return result, err
 	}
 	result.Directory = dir
-	r := Report{Environment: Environment{runtime.Version(), runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339Nano)}, Config: options, Accuracy: Accuracy{Runs: []AccuracyRun{}}, Scaling: []Sample{}, Passed: true}
+	r := Report{
+		Environment: Environment{
+			runtime.Version(),
+			runtime.GOOS,
+			runtime.GOARCH,
+			time.Now().UTC().Format(time.RFC3339Nano),
+		},
+		Config:   options,
+		Accuracy: Accuracy{Runs: []AccuracyRun{}},
+		Scaling:  []Sample{},
+		Passed:   true,
+	}
 	defer func() {
 		if err != nil {
 			_ = checkout.WriteJSON(filepath.Join(dir, "failure.json"), struct {
@@ -140,7 +153,18 @@ func Evaluate(ctx context.Context, options Options, launch checkout.Launch) (res
 				return result, e
 			}
 			matched := run.Result.Status == checkout.Expected(scenario)
-			r.Accuracy.Runs = append(r.Accuracy.Runs, AccuracyRun{scenario, repeat, checkout.Expected(scenario), run.Result.Status, matched, float64(time.Since(start)) / float64(time.Millisecond), run.Directory})
+			r.Accuracy.Runs = append(
+				r.Accuracy.Runs,
+				AccuracyRun{
+					scenario,
+					repeat,
+					checkout.Expected(scenario),
+					run.Result.Status,
+					matched,
+					float64(time.Since(start)) / float64(time.Millisecond),
+					run.Directory,
+				},
+			)
 			if source == "" {
 				source = filepath.Join(run.Directory, "trace.json")
 			}
@@ -195,7 +219,16 @@ func Evaluate(ctx context.Context, options Options, launch checkout.Launch) (res
 				if e = m.Validate(); e != nil {
 					return result, e
 				}
-				r.Scaling = append(r.Scaling, Sample{m, scenario, copies, repeat, m.Status == checkout.Expected(scenario) && m.Workflows == copies})
+				r.Scaling = append(
+					r.Scaling,
+					Sample{
+						m,
+						scenario,
+						copies,
+						repeat,
+						m.Status == checkout.Expected(scenario) && m.Workflows == copies,
+					},
+				)
 			}
 		}
 	}
@@ -217,12 +250,13 @@ func Evaluate(ctx context.Context, options Options, launch checkout.Launch) (res
 	if err = writeCSV(filepath.Join(dir, "samples.csv"), r.Scaling); err != nil {
 		return result, err
 	}
-	if err = os.WriteFile(filepath.Join(dir, "report.md"), []byte(markdown(r)), 0644); err != nil {
+	if err = os.WriteFile(filepath.Join(dir, "report.md"), []byte(markdown(r)), 0o644); err != nil {
 		return result, err
 	}
 	result.Report = r
 	return result, nil
 }
+
 func writeCSV(path string, samples []Sample) error {
 	f, err := os.Create(path)
 	if err != nil {
@@ -234,7 +268,21 @@ func writeCSV(path string, samples []Sample) error {
 		return err
 	}
 	for _, s := range samples {
-		row := []string{s.Scenario, strconv.Itoa(s.Copies), strconv.Itoa(s.Repeat), strconv.Itoa(s.Events), strconv.Itoa(s.Workflows), string(s.Status), strconv.FormatBool(s.Matched), strconv.FormatFloat(s.VerifyMS, 'f', -1, 64), fmt.Sprint(s.RSSBeforeBytes), fmt.Sprint(s.RSSAfterBytes), fmt.Sprint(s.HeapBeforeBytes), fmt.Sprint(s.HeapAfterBytes), strconv.Itoa(s.ExplanationBytes)}
+		row := []string{
+			s.Scenario,
+			strconv.Itoa(s.Copies),
+			strconv.Itoa(s.Repeat),
+			strconv.Itoa(s.Events),
+			strconv.Itoa(s.Workflows),
+			string(s.Status),
+			strconv.FormatBool(s.Matched),
+			strconv.FormatFloat(s.VerifyMS, 'f', -1, 64),
+			fmt.Sprint(s.RSSBeforeBytes),
+			fmt.Sprint(s.RSSAfterBytes),
+			fmt.Sprint(s.HeapBeforeBytes),
+			fmt.Sprint(s.HeapAfterBytes),
+			strconv.Itoa(s.ExplanationBytes),
+		}
 		if err = w.Write(row); err != nil {
 			return err
 		}
@@ -242,6 +290,7 @@ func writeCSV(path string, samples []Sample) error {
 	w.Flush()
 	return w.Error()
 }
+
 func markdown(r Report) string {
 	matched := 0
 	for _, s := range r.Scaling {
@@ -249,7 +298,30 @@ func markdown(r Report) string {
 			matched++
 		}
 	}
-	lines := []string{"# Checkout evaluation", "", fmt.Sprintf("Real scenario verdicts: **%d/%d matched**. Scaling checks: **%d/%d matched**.", r.Accuracy.Matched, r.Accuracy.Total, matched, len(r.Scaling)), "", fmt.Sprintf("Go %s; %s/%s; %s.", r.Environment.Go, r.Environment.Platform, r.Environment.Arch, r.Environment.RecordedAt), "", "Each scaling sample uses a fresh process and independent copies of one recorded workflow. Times cover verification only. Memory values are process snapshots, not peak usage or verifier-only allocations. This is a small cold-process benchmark, not a distributed load test or a general accuracy estimate.", "", "| Scenario | Workflows | Events | Median verify ms | Min–max ms | Median RSS after MiB |", "| --- | ---: | ---: | ---: | ---: | ---: |"}
+	lines := []string{
+		"# Checkout evaluation",
+		"",
+		fmt.Sprintf(
+			"Real scenario verdicts: **%d/%d matched**. Scaling checks: **%d/%d matched**.",
+			r.Accuracy.Matched,
+			r.Accuracy.Total,
+			matched,
+			len(r.Scaling),
+		),
+		"",
+		fmt.Sprintf(
+			"Go %s; %s/%s; %s.",
+			r.Environment.Go,
+			r.Environment.Platform,
+			r.Environment.Arch,
+			r.Environment.RecordedAt,
+		),
+		"",
+		"Each scaling sample uses a fresh process and independent copies of one recorded workflow. Times cover verification only. Memory values are process snapshots, not peak usage or verifier-only allocations. This is a small cold-process benchmark, not a distributed load test or a general accuracy estimate.",
+		"",
+		"| Scenario | Workflows | Events | Median verify ms | Min–max ms | Median RSS after MiB |",
+		"| --- | ---: | ---: | ---: | ---: | ---: |",
+	}
 	for _, scenario := range checkout.Scenarios {
 		for _, copies := range uniqueSizes(r.Config.Sizes) {
 			times, memory := []float64{}, []float64{}
@@ -264,7 +336,19 @@ func markdown(r Report) string {
 			median, _ := Median(times)
 			rss, _ := Median(memory)
 			sort.Float64s(times)
-			lines = append(lines, fmt.Sprintf("| %s | %d | %d | %.3f | %.3f–%.3f | %.2f |", scenario, copies, events, median, times[0], times[len(times)-1], rss/1024/1024))
+			lines = append(
+				lines,
+				fmt.Sprintf(
+					"| %s | %d | %d | %.3f | %.3f–%.3f | %.2f |",
+					scenario,
+					copies,
+					events,
+					median,
+					times[0],
+					times[len(times)-1],
+					rss/1024/1024,
+				),
+			)
 		}
 	}
 	return strings.Join(lines, "\n") + "\n"
@@ -333,7 +417,12 @@ func Command(ctx context.Context, args []string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
 	}
-	fmt.Printf("%d/%d scenario verdicts matched. Report: %s/report.md\n", result.Report.Accuracy.Matched, result.Report.Accuracy.Total, result.Directory)
+	fmt.Printf(
+		"%d/%d scenario verdicts matched. Report: %s/report.md\n",
+		result.Report.Accuracy.Matched,
+		result.Report.Accuracy.Total,
+		result.Directory,
+	)
 	if !result.Report.Passed {
 		return 1
 	}

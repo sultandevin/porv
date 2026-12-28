@@ -71,7 +71,10 @@ func LoadManifest(path string) (Manifest, error) {
 }
 
 func (m Manifest) limits() workflow.Limits {
-	return workflow.Limits{MaxConfigs: m.Limits.MaxConfigs, Timeout: time.Duration(m.Limits.TimeoutMs) * time.Millisecond}
+	return workflow.Limits{
+		MaxConfigs: m.Limits.MaxConfigs,
+		Timeout:    time.Duration(m.Limits.TimeoutMs) * time.Millisecond,
+	}
 }
 
 type writer struct {
@@ -87,6 +90,7 @@ func newWriter(dir, name string, header []string) (*writer, error) {
 	w := csv.NewWriter(f)
 	return &writer{f, w}, w.Write(header)
 }
+
 func (w *writer) row(v ...any) error {
 	s := make([]string, len(v))
 	for i, x := range v {
@@ -94,6 +98,7 @@ func (w *writer) row(v ...any) error {
 	}
 	return w.w.Write(s)
 }
+
 func (w *writer) close() error {
 	w.w.Flush()
 	if err := w.w.Error(); err != nil {
@@ -106,7 +111,23 @@ func (w *writer) close() error {
 // the local check) must agree with independent enumeration, and both oracles
 // must agree with each other. It returns the number of disagreements.
 func Suite(m Manifest, dir string, log func(string)) (int, error) {
-	out, err := newWriter(dir, "suite.csv", []string{"n", "w", "class", "seed", "accepted_orders", "total_orders", "oracle", "search", "search_local", "dp_agrees", "agree"})
+	out, err := newWriter(
+		dir,
+		"suite.csv",
+		[]string{
+			"n",
+			"w",
+			"class",
+			"seed",
+			"accepted_orders",
+			"total_orders",
+			"oracle",
+			"search",
+			"search_local",
+			"dp_agrees",
+			"agree",
+		},
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -123,7 +144,10 @@ func Suite(m Manifest, dir string, log func(string)) (int, error) {
 			for _, class := range []string{synth.ClassAll, synth.ClassNone, synth.ClassMixed} {
 				for i := 0; i < m.Suite.SeedsPerCell; i++ {
 					seed := m.Seed + int64(1_000_000*n+10_000*w+100*classIndex(class)+i)
-					c, err := synth.Generate(synth.Spec{N: n, W: w, States: states, Class: class, Seed: seed}, m.MaxTries)
+					c, err := synth.Generate(
+						synth.Spec{N: n, W: w, States: states, Class: class, Seed: seed},
+						m.MaxTries,
+					)
 					if err != nil {
 						skipped++
 						continue
@@ -169,11 +193,51 @@ func classIndex(c string) int {
 
 // Corpus runs E2 (decisions) and E3 (timing) on the main profile.
 func Corpus(m Manifest, dir string, log func(string)) error {
-	dec, err := newWriter(dir, "decisions.csv", []string{"cell", "unit", "n", "w", "states", "class", "label", "accepted_orders", "total_orders", "offset", "strategy", "k", "verdict", "reason", "configurations"})
+	dec, err := newWriter(
+		dir,
+		"decisions.csv",
+		[]string{
+			"cell",
+			"unit",
+			"n",
+			"w",
+			"states",
+			"class",
+			"label",
+			"accepted_orders",
+			"total_orders",
+			"offset",
+			"strategy",
+			"k",
+			"verdict",
+			"reason",
+			"configurations",
+		},
+	)
 	if err != nil {
 		return err
 	}
-	tim, err := newWriter(dir, "timing.csv", []string{"cell", "unit", "n", "w", "states", "class", "strategy", "verdict", "configurations", "median_ns", "p25_ns", "p75_ns", "min_ns", "max_ns", "reps"})
+	tim, err := newWriter(
+		dir,
+		"timing.csv",
+		[]string{
+			"cell",
+			"unit",
+			"n",
+			"w",
+			"states",
+			"class",
+			"strategy",
+			"verdict",
+			"configurations",
+			"median_ns",
+			"p25_ns",
+			"p75_ns",
+			"min_ns",
+			"max_ns",
+			"reps",
+		},
+	)
 	if err != nil {
 		return err
 	}
@@ -187,13 +251,32 @@ func Corpus(m Manifest, dir string, log func(string)) error {
 			for _, class := range m.Classes {
 				cell := fmt.Sprintf("n%02d-w%d-%s", n, w, class)
 				if w > n || w == 1 && class == synth.ClassMixed {
-					cells.row(cell, n, w, class, "inapplicable", "width exceeds n or width one has a single extension", 0)
+					cells.row(
+						cell,
+						n,
+						w,
+						class,
+						"inapplicable",
+						"width exceeds n or width one has a single extension",
+						0,
+					)
 					continue
 				}
 				generated := 0
 				for unit := 0; unit < m.Units; unit++ {
-					seed := m.Seed + int64(n)*10_000_000 + int64(w)*1_000_000 + int64(classIndex(class))*100_000 + int64(unit)
-					c, err := synth.Generate(synth.Spec{N: n, W: w, States: m.States, Class: class, Density: m.Density, Seed: seed}, m.MaxTries)
+					seed := m.Seed + int64(
+						n,
+					)*10_000_000 + int64(
+						w,
+					)*1_000_000 + int64(
+						classIndex(class),
+					)*100_000 + int64(
+						unit,
+					)
+					c, err := synth.Generate(
+						synth.Spec{N: n, W: w, States: m.States, Class: class, Density: m.Density, Seed: seed},
+						m.MaxTries,
+					)
 					if err != nil {
 						log(fmt.Sprintf("%s unit %d: %v", cell, unit, err))
 						continue
@@ -202,7 +285,11 @@ func Corpus(m Manifest, dir string, log func(string)) error {
 					proj := workflow.NewProjections(c.DFA)
 					base := []any{cell, unit, n, w, m.States, class, c.Label, c.Accepted, c.Total}
 					// Timestamp-independent strategies: one decision per unit.
-					main := workflow.Check(c.Obs, c.DFA, workflow.Options{Limits: lim, LocalCheck: true, Projections: proj})
+					main := workflow.Check(
+						c.Obs,
+						c.DFA,
+						workflow.Options{Limits: lim, LocalCheck: true, Projections: proj},
+					)
 					noLocal := workflow.Check(c.Obs, c.DFA, workflow.Options{Limits: lim})
 					mt := workflow.Multitrace(c.Obs, c.DFA, lim)
 					topo := workflow.Topological(c.Obs, c.DFA)
@@ -219,7 +306,12 @@ func Corpus(m Manifest, dir string, log func(string)) error {
 						ts := workflow.Timestamp(c.Obs, c.DFA)
 						dec.row(append(base, off, "timestamp", "", ts.Verdict, ts.Reason, 0)...)
 						for _, k := range m.K {
-							iv := workflow.Interval(c.Obs, c.DFA, func(nd workflow.Node) (int64, bool) { b, ok := bounds[nd.Service]; return b, ok }, k)
+							iv := workflow.Interval(
+								c.Obs,
+								c.DFA,
+								func(nd workflow.Node) (int64, bool) { b, ok := bounds[nd.Service]; return b, ok },
+								k,
+							)
 							dec.row(append(base, off, "interval", k, iv.Verdict, iv.Reason, 0)...)
 						}
 					}
@@ -228,7 +320,23 @@ func Corpus(m Manifest, dir string, log func(string)) error {
 					bounds := clock.Apply(c, seed*31)
 					for _, s := range strategies(c, proj, lim, bounds) {
 						r, times := measure(s.run, m.Timing.Warmup, m.Timing.Reps)
-						tim.row(cell, unit, n, w, m.States, class, s.name, r.Verdict, r.Configurations, q(times, 0.5), q(times, 0.25), q(times, 0.75), times[0], times[len(times)-1], len(times))
+						tim.row(
+							cell,
+							unit,
+							n,
+							w,
+							m.States,
+							class,
+							s.name,
+							r.Verdict,
+							r.Configurations,
+							q(times, 0.5),
+							q(times, 0.25),
+							q(times, 0.75),
+							times[0],
+							times[len(times)-1],
+							len(times),
+						)
 					}
 				}
 				status := "ok"
@@ -259,7 +367,10 @@ func strategies(c *synth.Case, proj workflow.Projections, lim workflow.Limits, b
 		{"existential", func() workflow.Result {
 			return workflow.Check(c.Obs, c.DFA, workflow.Options{Limits: lim, LocalCheck: true, Projections: proj})
 		}},
-		{"existential_nolocal", func() workflow.Result { return workflow.Check(c.Obs, c.DFA, workflow.Options{Limits: lim}) }},
+		{
+			"existential_nolocal",
+			func() workflow.Result { return workflow.Check(c.Obs, c.DFA, workflow.Options{Limits: lim}) },
+		},
 		{"multitrace", func() workflow.Result { return workflow.Multitrace(c.Obs, c.DFA, lim) }},
 		{"topological", func() workflow.Result { return workflow.Topological(c.Obs, c.DFA) }},
 		{"timestamp", func() workflow.Result { return workflow.Timestamp(c.Obs, c.DFA) }},

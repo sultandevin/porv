@@ -19,6 +19,7 @@ func JSON(value any, pretty bool) ([]byte, error) {
 	err := e.Encode(value)
 	return b.Bytes(), err
 }
+
 func FormatResult(r verification.VerificationResult, format string) string {
 	if format == "json" {
 		b, _ := JSON(r, true)

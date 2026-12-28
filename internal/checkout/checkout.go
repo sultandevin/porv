@@ -13,7 +13,15 @@ import (
 	"porv/internal/verification"
 )
 
-var Scenarios = []string{"healthy", "healthy-payment-first", "early-shipping", "duplicate-shipping", "missing-stock", "dropped-telemetry", "clock-skew"}
+var Scenarios = []string{
+	"healthy",
+	"healthy-payment-first",
+	"early-shipping",
+	"duplicate-shipping",
+	"missing-stock",
+	"dropped-telemetry",
+	"clock-skew",
+}
 
 func ValidScenario(s string) bool {
 	for _, v := range Scenarios {
@@ -23,6 +31,7 @@ func ValidScenario(s string) bool {
 	}
 	return false
 }
+
 func Expected(s string) verification.Status {
 	switch s {
 	case "dropped-telemetry":
@@ -121,6 +130,7 @@ var checkoutProtocol string
 
 // Protocol returns the protocol used by the controlled checkout scenarios.
 func Protocol() (protocols.Protocol, error) { return protocols.ParseProtocol(checkoutProtocol) }
+
 func Command(ctx context.Context, args []string) int {
 	if handled, err := ServiceCommand(ctx, args); handled {
 		if err != nil {

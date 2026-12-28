@@ -19,16 +19,19 @@ func mustRead(t *testing.T, path string) []byte {
 	}
 	return b
 }
+
 func equal(t *testing.T, got, want any) {
 	t.Helper()
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %#v, want %#v", got, want)
 	}
 }
+
 func exampleProtocol(t *testing.T) string {
 	t.Helper()
 	return string(mustRead(t, "../../examples/checkout/protocol.yaml"))
 }
+
 func protocol(t *testing.T) protocols.Protocol {
 	t.Helper()
 	p, e := protocols.ParseProtocol(exampleProtocol(t))
@@ -37,6 +40,7 @@ func protocol(t *testing.T) protocols.Protocol {
 	}
 	return p
 }
+
 func fixture(t *testing.T, name string) traces.Trace {
 	t.Helper()
 	trace, e := traces.ParseTrace(mustRead(t, "../../examples/checkout/traces/"+name+".json"))
@@ -45,12 +49,25 @@ func fixture(t *testing.T, name string) traces.Trace {
 	}
 	return trace
 }
+
 func event(id string, parents ...string) traces.Event {
-	return traces.Event{ID: id, Type: "intermediate", Service: "s", TraceID: "t", SpanID: id, Correlation: map[string]string{"order.id": "o"}, Attributes: map[string]any{}, Predecessors: parents}
+	return traces.Event{
+		ID:           id,
+		Type:         "intermediate",
+		Service:      "s",
+		TraceID:      "t",
+		SpanID:       id,
+		Correlation:  map[string]string{"order.id": "o"},
+		Attributes:   map[string]any{},
+		Predecessors: parents,
+	}
 }
+
 func TestGraph(t *testing.T) {
 	t.Run("reachability and shortest lexical path", func(t *testing.T) {
-		g := verification.NewCausalGraph([]traces.Event{event("a"), event("b", "a"), event("c", "a"), event("d", "c", "b")})
+		g := verification.NewCausalGraph(
+			[]traces.Event{event("a"), event("b", "a"), event("c", "a"), event("d", "c", "b")},
+		)
 		equal(t, g.Reaches("a", "d"), true)
 		equal(t, g.Reaches("b", "c"), false)
 		equal(t, g.Reaches("a", "a"), false)

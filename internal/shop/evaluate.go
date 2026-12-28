@@ -130,7 +130,25 @@ func Batch(ctx context.Context, cfg BatchConfig, launch checkout.Launch, log fun
 	defer f.Close()
 	w := csv.NewWriter(f)
 	defer w.Flush()
-	w.Write([]string{"scenario", "family", "unit", "run_dir", "variant", "offset_ns", "app_fault", "app_fault_design", "app_reasons", "observation_label", "expected_label", "strategy", "k", "verdict", "reason"})
+	w.Write(
+		[]string{
+			"scenario",
+			"family",
+			"unit",
+			"run_dir",
+			"variant",
+			"offset_ns",
+			"app_fault",
+			"app_fault_design",
+			"app_reasons",
+			"observation_label",
+			"expected_label",
+			"strategy",
+			"k",
+			"verdict",
+			"reason",
+		},
+	)
 	for _, name := range cfg.Scenarios {
 		sc, ok := Find(name)
 		if !ok {
@@ -141,7 +159,25 @@ func Batch(ctx context.Context, cfg BatchConfig, launch checkout.Launch, log fun
 			res, err := RunWithLatency(ctx, name, filepath.Join(cfg.Output, "runs"), launch, cfg.LatencyMs)
 			if err != nil {
 				log(fmt.Sprintf("%s run %d failed (recorded as an execution failure): %v", name, unit, err))
-				w.Write([]string{name, sc.Family, strconv.Itoa(unit), res.Dir, "base", "0", "", strconv.FormatBool(sc.AppFault), "", "", sc.Expect, "execution", "", "failed", err.Error()})
+				w.Write(
+					[]string{
+						name,
+						sc.Family,
+						strconv.Itoa(unit),
+						res.Dir,
+						"base",
+						"0",
+						"",
+						strconv.FormatBool(sc.AppFault),
+						"",
+						"",
+						sc.Expect,
+						"execution",
+						"",
+						"failed",
+						err.Error(),
+					},
+				)
 				continue
 			}
 			ok2++
@@ -195,7 +231,11 @@ func Batch(ctx context.Context, cfg BatchConfig, launch checkout.Launch, log fun
 				}
 				if o == nil {
 					// The defect removed the only correlated business events.
-					o = &workflow.Observation{Key: res.OrderID, Complete: false, Issues: []string{"no correlated events"}}
+					o = &workflow.Observation{
+						Key:      res.OrderID,
+						Complete: false,
+						Issues:   []string{"no correlated events"},
+					}
 				}
 				label := observationLabel(o, d)
 				bound := func(n workflow.Node) (int64, bool) {
@@ -206,9 +246,35 @@ func Batch(ctx context.Context, cfg BatchConfig, launch checkout.Launch, log fun
 					return abs(s*v.offset) + cfg.Resolution, true
 				}
 				row := func(strategy, k string, r workflow.Result) {
-					w.Write([]string{name, sc.Family, strconv.Itoa(unit), res.Dir, v.name, strconv.FormatInt(v.offset, 10), strconv.FormatBool(fault), strconv.FormatBool(sc.AppFault), joinReasons(reasons), label, v.expect, strategy, k, string(r.Verdict), r.Reason})
+					w.Write(
+						[]string{
+							name,
+							sc.Family,
+							strconv.Itoa(unit),
+							res.Dir,
+							v.name,
+							strconv.FormatInt(v.offset, 10),
+							strconv.FormatBool(fault),
+							strconv.FormatBool(sc.AppFault),
+							joinReasons(reasons),
+							label,
+							v.expect,
+							strategy,
+							k,
+							string(r.Verdict),
+							r.Reason,
+						},
+					)
 				}
-				row("existential", "", workflow.Check(o, d, workflow.Options{Limits: workflow.DefaultLimits, LocalCheck: true, Projections: proj}))
+				row(
+					"existential",
+					"",
+					workflow.Check(
+						o,
+						d,
+						workflow.Options{Limits: workflow.DefaultLimits, LocalCheck: true, Projections: proj},
+					),
+				)
 				row("existential_nolocal", "", workflow.Check(o, d, workflow.Options{Limits: workflow.DefaultLimits}))
 				row("multitrace", "", workflow.Multitrace(o, d, workflow.DefaultLimits))
 				row("topological", "", workflow.Topological(o, d))
@@ -218,7 +284,11 @@ func Batch(ctx context.Context, cfg BatchConfig, launch checkout.Launch, log fun
 				}
 				pr := verification.Verify(prereq, v.t)
 				verdict := map[verification.Status]workflow.Verdict{verification.Valid: workflow.Compatible, verification.Invalid: workflow.Incompatible, verification.Inconclusive: workflow.Inconclusive}[pr.Status]
-				row("prerequisite", "", workflow.Result{Verdict: verdict, Reason: "prerequisite rules: " + string(pr.Status)})
+				row(
+					"prerequisite",
+					"",
+					workflow.Result{Verdict: verdict, Reason: "prerequisite rules: " + string(pr.Status)},
+				)
 			}
 		}
 		log(fmt.Sprintf("%s: %d/%d runs", name, ok2, cfg.Runs))

@@ -127,7 +127,8 @@ func TestMissingPaymentLocalError(t *testing.T) {
 		ev{"e3", "shipping.started", "shipping", 3, []string{"e1"}},
 		ev{"e4", "notification.sent", "notification", 4, []string{"e1"}},
 	)
-	if r := Check(o, d, Options{Limits: DefaultLimits, LocalCheck: true}); r.Verdict != Incompatible || r.LocalService != "payment" {
+	if r := Check(o, d, Options{Limits: DefaultLimits, LocalCheck: true}); r.Verdict != Incompatible ||
+		r.LocalService != "payment" {
 		t.Fatalf("%+v", r)
 	}
 }

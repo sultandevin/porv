@@ -128,7 +128,10 @@ func Interval(o *Observation, d *DFA, bound func(Node) (int64, bool), k float64)
 	for i := 0; i+1 < len(ev); i++ {
 		a, b := ev[i], ev[i+1]
 		if !(float64(o.Nodes[a].Time)+eps[a] < float64(o.Nodes[b].Time)-eps[b]) {
-			return Result{Verdict: Inconclusive, Reason: "interval: order of " + o.Nodes[a].ID + " and " + o.Nodes[b].ID + " is ambiguous"}
+			return Result{
+				Verdict: Inconclusive,
+				Reason:  "interval: order of " + o.Nodes[a].ID + " and " + o.Nodes[b].ID + " is ambiguous",
+			}
 		}
 	}
 	return wordResult(o, d, ev, "interval timestamp order")

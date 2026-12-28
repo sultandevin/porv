@@ -14,6 +14,7 @@ func exampleProtocol(t *testing.T) string {
 	t.Helper()
 	return string(mustRead(t, "../../examples/checkout/protocol.yaml"))
 }
+
 func protocol(t *testing.T) protocols.Protocol {
 	t.Helper()
 	p, e := protocols.ParseProtocol(exampleProtocol(t))
@@ -22,6 +23,7 @@ func protocol(t *testing.T) protocols.Protocol {
 	}
 	return p
 }
+
 func rawFixture(t *testing.T) map[string]any {
 	t.Helper()
 	var m map[string]any
@@ -30,9 +32,11 @@ func rawFixture(t *testing.T) map[string]any {
 	}
 	return m
 }
+
 func spans(m map[string]any) []any {
 	return m["resourceSpans"].([]any)[0].(map[string]any)["scopeSpans"].([]any)[0].(map[string]any)["spans"].([]any)
 }
+
 func parseRaw(t *testing.T, m any) traces.Trace {
 	t.Helper()
 	b, err := json.Marshal(m)
@@ -45,6 +49,7 @@ func parseRaw(t *testing.T, m any) traces.Trace {
 	}
 	return trace
 }
+
 func TestOTLPAdapter(t *testing.T) {
 	p := protocol(t)
 	t.Run("parents annotated links concurrency", func(t *testing.T) {
@@ -71,8 +76,14 @@ func TestOTLPAdapter(t *testing.T) {
 	t.Run("span events inherit correlation and keep order and precision", func(t *testing.T) {
 		m := rawFixture(t)
 		s := spans(m)[0].(map[string]any)
-		s["attributes"] = append(s["attributes"].([]any), map[string]any{"key": "event.type", "value": map[string]any{"stringValue": "order.created"}})
-		s["events"] = []any{map[string]any{"name": "payment.succeeded", "timeUnixNano": "9999999999999999999"}, map[string]any{"name": "stock.reserved", "timeUnixNano": "1"}}
+		s["attributes"] = append(
+			s["attributes"].([]any),
+			map[string]any{"key": "event.type", "value": map[string]any{"stringValue": "order.created"}},
+		)
+		s["events"] = []any{
+			map[string]any{"name": "payment.succeeded", "timeUnixNano": "9999999999999999999"},
+			map[string]any{"name": "stock.reserved", "timeUnixNano": "1"},
+		}
 		trace := parseRaw(t, m)
 		first, second := trace.Events[1], trace.Events[2]
 		equal(t, first.Type, "payment.succeeded")
@@ -86,7 +97,15 @@ func TestOTLPAdapter(t *testing.T) {
 		s["events"] = []any{map[string]any{"name": "published"}}
 		id := s["traceId"].(string) + ":" + s["spanId"].(string) + ":event:0"
 		last := spans(m)[3].(map[string]any)
-		last["attributes"] = append(last["attributes"].([]any), map[string]any{"key": "porv.predecessors", "value": map[string]any{"arrayValue": map[string]any{"values": []any{map[string]any{"stringValue": id}}}}})
+		last["attributes"] = append(
+			last["attributes"].([]any),
+			map[string]any{
+				"key": "porv.predecessors",
+				"value": map[string]any{
+					"arrayValue": map[string]any{"values": []any{map[string]any{"stringValue": id}}},
+				},
+			},
+		)
 		trace := parseRaw(t, m)
 		found := false
 		for _, p := range trace.Events[len(trace.Events)-1].Predecessors {
@@ -110,7 +129,12 @@ func TestOTLPAdapter(t *testing.T) {
 		equal(t, verification.NewCausalGraph(trace.Events).Reaches(trace.Events[1].ID, trace.Events[2].ID), false)
 	})
 	t.Run("malformed exports attributes duplicate IDs", func(t *testing.T) {
-		cases := []any{map[string]any{}, []any{}, map[string]any{"resourceSpans": "bad"}, map[string]any{"events": []any{map[string]any{"id": "a"}}}}
+		cases := []any{
+			map[string]any{},
+			[]any{},
+			map[string]any{"resourceSpans": "bad"},
+			map[string]any{"events": []any{map[string]any{"id": "a"}}},
+		}
 		bad := rawFixture(t)
 		spans(bad)[0].(map[string]any)["traceId"] = "bad"
 		cases = append(cases, bad)
@@ -119,7 +143,9 @@ func TestOTLPAdapter(t *testing.T) {
 		scope["spans"] = append(spans(duplicate), spans(duplicate)[0])
 		cases = append(cases, duplicate)
 		attr := rawFixture(t)
-		spans(attr)[0].(map[string]any)["attributes"] = []any{map[string]any{"key": "order.id", "value": map[string]any{"stringValue": 123}}}
+		spans(attr)[0].(map[string]any)["attributes"] = []any{
+			map[string]any{"key": "order.id", "value": map[string]any{"stringValue": 123}},
+		}
 		cases = append(cases, attr)
 		e := map[string]any{"id": "a", "type": "x", "traceId": "t", "spanId": "s"}
 		cases = append(cases, map[string]any{"events": []any{e, e}})

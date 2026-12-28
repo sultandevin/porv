@@ -30,12 +30,14 @@ func mustRead(t *testing.T, path string) []byte {
 	}
 	return b
 }
+
 func equal(t *testing.T, got, want any) {
 	t.Helper()
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %#v, want %#v", got, want)
 	}
 }
+
 func TestMain(m *testing.M) {
 	for i, arg := range os.Args {
 		if arg == "--" {
@@ -47,6 +49,7 @@ func TestMain(m *testing.M) {
 	}
 	os.Exit(m.Run())
 }
+
 func helper(ctx context.Context, args []string) int {
 	if handled, err := checkout.ServiceCommand(ctx, args); handled {
 		if err != nil {
@@ -65,10 +68,12 @@ func helper(ctx context.Context, args []string) int {
 	}
 	return 2
 }
+
 func testLaunch() checkout.Launch {
 	path, _ := os.Executable()
 	return checkout.Launch{Executable: path, Prefix: []string{"--"}}
 }
+
 func TestDemoScenarios(t *testing.T) {
 	for _, scenario := range checkout.Scenarios {
 		t.Run(scenario, func(t *testing.T) {
@@ -157,7 +162,12 @@ func TestDemoScenarios(t *testing.T) {
 					equal(t, s > sh, true)
 				}
 			}
-			queries := map[string]map[string]int{"checkout": {"SELECT count(*) FROM orders WHERE status = 'completed'": 1}, "payment": {"SELECT count(*) FROM payments WHERE status = 'succeeded'": 1}, "stock": {"SELECT count(*) FROM reservations": 1, "SELECT available FROM inventory": 9}, "shipping": {"SELECT count(*) FROM shipments": 1}}
+			queries := map[string]map[string]int{
+				"checkout": {"SELECT count(*) FROM orders WHERE status = 'completed'": 1},
+				"payment":  {"SELECT count(*) FROM payments WHERE status = 'succeeded'": 1},
+				"stock":    {"SELECT count(*) FROM reservations": 1, "SELECT available FROM inventory": 9},
+				"shipping": {"SELECT count(*) FROM shipments": 1},
+			}
 			if scenario == "missing-stock" {
 				queries["stock"]["SELECT count(*) FROM reservations"] = 0
 				queries["stock"]["SELECT available FROM inventory"] = 10
@@ -183,6 +193,7 @@ func TestDemoScenarios(t *testing.T) {
 		})
 	}
 }
+
 func TestInterruption(t *testing.T) {
 	root := t.TempDir()
 	command := testLaunch().Command("_demo", root)
@@ -241,10 +252,12 @@ func TestInterruption(t *testing.T) {
 		}
 	}
 }
+
 func exampleProtocol(t *testing.T) string {
 	t.Helper()
 	return string(mustRead(t, "../../examples/checkout/protocol.yaml"))
 }
+
 func TestEmbeddedProtocol(t *testing.T) {
 	got, err := checkout.Protocol()
 	if err != nil {

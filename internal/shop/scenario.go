@@ -21,13 +21,43 @@ type Scenario struct {
 var Scenarios = []Scenario{
 	{"s1-sequential", "S1", false, "compatible", "payment, then shipping, then notification"},
 	{"s2-concurrent", "S2", false, "compatible", "shipping and notification run concurrently after payment"},
-	{"s4-early-shipping", "S4", true, "incompatible", "order ships first and charges after shipping confirms; edge s->p recorded"},
-	{"s5-missing-payment", "S5", true, "incompatible", "payment is never attempted; closed workflow with complete evidence"},
+	{
+		"s4-early-shipping",
+		"S4",
+		true,
+		"incompatible",
+		"order ships first and charges after shipping confirms; edge s->p recorded",
+	},
+	{
+		"s5-missing-payment",
+		"S5",
+		true,
+		"incompatible",
+		"payment is never attempted; closed workflow with complete evidence",
+	},
 	{"s6-duplicate-shipping", "S6", true, "incompatible", "two real shipments"},
-	{"s7-unordered-prerequisite", "S7", true, "compatible", "payment and shipping start together; shipping commits first; no recorded edge between them"},
+	{
+		"s7-unordered-prerequisite",
+		"S7",
+		true,
+		"compatible",
+		"payment and shipping start together; shipping commits first; no recorded edge between them",
+	},
 	{"s8-telemetry-loss", "S8", false, "inconclusive", "payment.succeeded is dropped at export; completeness revoked"},
-	{"s11-retry", "S11", false, "compatible", "first payment attempt fails, retry succeeds, then shipping and notification"},
-	{"s11-retry-early-shipping", "S11", true, "incompatible", "shipping starts after the failed attempt, before the retry succeeds"},
+	{
+		"s11-retry",
+		"S11",
+		false,
+		"compatible",
+		"first payment attempt fails, retry succeeds, then shipping and notification",
+	},
+	{
+		"s11-retry-early-shipping",
+		"S11",
+		true,
+		"incompatible",
+		"shipping starts after the failed attempt, before the retry succeeds",
+	},
 	{"s11-retry-out-of-order", "S11", true, "incompatible", "payment records success and then a failure"},
 }
 

@@ -235,7 +235,12 @@ func Check(o *Observation, d *DFA, opt Options) Result {
 		svc, c := localCheck(o, d, proj, o.Reach(), opt.Limits)
 		configs += c
 		if svc != "" {
-			return Result{Verdict: Incompatible, Reason: "local: no order of " + svc + " events is accepted by its projection", Configurations: configs, LocalService: svc}
+			return Result{
+				Verdict:        Incompatible,
+				Reason:         "local: no order of " + svc + " events is accepted by its projection",
+				Configurations: configs,
+				LocalService:   svc,
+			}
 		}
 	}
 	found, w, c, cutoff := search(fullPoset(o), d, opt.Limits)
@@ -250,6 +255,10 @@ func Check(o *Observation, d *DFA, opt Options) Result {
 	case cutoff != "":
 		return Result{Verdict: Inconclusive, Reason: cutoff, Configurations: configs}
 	default:
-		return Result{Verdict: Incompatible, Reason: "exhaustive: no causally compatible order is accepted", Configurations: configs}
+		return Result{
+			Verdict:        Incompatible,
+			Reason:         "exhaustive: no causally compatible order is accepted",
+			Configurations: configs,
+		}
 	}
 }

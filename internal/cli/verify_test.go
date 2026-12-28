@@ -21,12 +21,14 @@ func mustRead(t *testing.T, path string) []byte {
 	}
 	return b
 }
+
 func equal(t *testing.T, got, want any) {
 	t.Helper()
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %#v, want %#v", got, want)
 	}
 }
+
 func TestMain(m *testing.M) {
 	for i, arg := range os.Args {
 		if arg == "--" {
@@ -35,6 +37,7 @@ func TestMain(m *testing.M) {
 	}
 	os.Exit(m.Run())
 }
+
 func cliProcess(args ...string) (int, string, string) {
 	command := exec.Command(os.Args[0], append([]string{"--"}, args...)...)
 	var out, stderr bytes.Buffer
@@ -51,10 +54,19 @@ func cliProcess(args ...string) (int, string, string) {
 	}
 	return code, out.String(), stderr.String()
 }
+
 func TestCLISubprocess(t *testing.T) {
 	for name, code := range map[string]int{"valid-otlp": 0, "invalid-missing-payment": 1, "inconclusive-cycle": 3} {
 		t.Run(name, func(t *testing.T) {
-			actual, out, stderr := cliProcess("verify", "--protocol", "../../examples/checkout/protocol.yaml", "--trace", "../../examples/checkout/traces/"+name+".json", "--format", "json")
+			actual, out, stderr := cliProcess(
+				"verify",
+				"--protocol",
+				"../../examples/checkout/protocol.yaml",
+				"--trace",
+				"../../examples/checkout/traces/"+name+".json",
+				"--format",
+				"json",
+			)
 			equal(t, actual, code)
 			equal(t, stderr, "")
 			var r verification.VerificationResult
@@ -65,7 +77,13 @@ func TestCLISubprocess(t *testing.T) {
 		})
 	}
 	t.Run("text and help", func(t *testing.T) {
-		code, out, stderr := cliProcess("verify", "--protocol", "../../examples/checkout/protocol.yaml", "--trace", "../../examples/checkout/traces/valid-concurrent.json")
+		code, out, stderr := cliProcess(
+			"verify",
+			"--protocol",
+			"../../examples/checkout/protocol.yaml",
+			"--trace",
+			"../../examples/checkout/traces/valid-concurrent.json",
+		)
 		equal(t, code, 0)
 		equal(t, stderr, "")
 		equal(t, out, "VALID  checkout\n\nVALID  order.id=ORD-123\n")
@@ -77,7 +95,15 @@ func TestCLISubprocess(t *testing.T) {
 			code, _, _ := cliProcess(args...)
 			equal(t, code, 2)
 		}
-		code, out, stderr := cliProcess("verify", "--protocol", "missing.yaml", "--trace", "missing.json", "--format", "json")
+		code, out, stderr := cliProcess(
+			"verify",
+			"--protocol",
+			"missing.yaml",
+			"--trace",
+			"missing.json",
+			"--format",
+			"json",
+		)
 		equal(t, code, 2)
 		equal(t, out, "")
 		var errorOutput map[string]any
