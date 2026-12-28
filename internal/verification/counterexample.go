@@ -4,7 +4,12 @@ import (
 	traces "porv/internal/trace"
 )
 
-func orderingViolation(graph *CausalGraph, prerequisites []traces.Event, dependent traces.Event, ruleID, message string) Violation {
+func orderingViolation(
+	graph *CausalGraph,
+	prerequisites []traces.Event,
+	dependent traces.Event,
+	ruleID, message string,
+) Violation {
 	unordered, later := []string{}, []string{}
 	for _, e := range prerequisites {
 		if graph.Reaches(dependent.ID, e.ID) {

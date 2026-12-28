@@ -29,12 +29,18 @@ type Ready struct {
 	URL string `json:"url"`
 }
 
-var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$`)
-var tracePattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
-var eventPattern = regexp.MustCompile(`^[0-9a-f]{32}:[0-9a-f]{16}$`)
+var uuidPattern = regexp.MustCompile(
+	`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$`,
+)
+
+var (
+	tracePattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
+	eventPattern = regexp.MustCompile(`^[0-9a-f]{32}:[0-9a-f]{16}$`)
+)
 
 func (o Operation) Validate() error {
-	if !uuidPattern.MatchString(o.OrderID) || !tracePattern.MatchString(o.TraceID) || o.Predecessors == nil || !ValidScenario(o.Scenario) {
+	if !uuidPattern.MatchString(o.OrderID) || !tracePattern.MatchString(o.TraceID) || o.Predecessors == nil ||
+		!ValidScenario(o.Scenario) {
 		return fmt.Errorf("Invalid operation")
 	}
 	for _, id := range o.Predecessors {
@@ -44,6 +50,7 @@ func (o Operation) Validate() error {
 	}
 	return nil
 }
+
 func decode(data []byte, v any) error {
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.DisallowUnknownFields()
@@ -55,6 +62,7 @@ func decode(data []byte, v any) error {
 	}
 	return nil
 }
+
 func Post(ctx context.Context, url string, input Operation) (Receipt, error) {
 	var receipt Receipt
 	if err := input.Validate(); err != nil {

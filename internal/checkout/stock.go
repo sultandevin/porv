@@ -25,6 +25,7 @@ func initializeStock(db *sql.DB) error {
 	}
 	return nil
 }
+
 func executeStock(ctx context.Context, db *sql.DB, t *Telemetry, input Operation) (Receipt, error) {
 	delay := 10 * time.Millisecond
 	if input.Scenario == "healthy-payment-first" {

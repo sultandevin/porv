@@ -7,9 +7,12 @@ import (
 )
 
 func initializePayment(db *sql.DB) error {
-	_, err := db.Exec("CREATE TABLE payments (order_id TEXT PRIMARY KEY, amount_cents INTEGER NOT NULL, status TEXT NOT NULL) STRICT")
+	_, err := db.Exec(
+		"CREATE TABLE payments (order_id TEXT PRIMARY KEY, amount_cents INTEGER NOT NULL, status TEXT NOT NULL) STRICT",
+	)
 	return err
 }
+
 func executePayment(ctx context.Context, db *sql.DB, t *Telemetry, input Operation) (Receipt, error) {
 	delay := 150 * time.Millisecond
 	if input.Scenario == "healthy-payment-first" {

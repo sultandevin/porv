@@ -15,6 +15,7 @@ func exampleProtocol(t *testing.T) string {
 	t.Helper()
 	return string(mustRead(t, "../../examples/checkout/protocol.yaml"))
 }
+
 func protocol(t *testing.T) protocols.Protocol {
 	t.Helper()
 	p, e := protocols.ParseProtocol(exampleProtocol(t))
@@ -23,6 +24,7 @@ func protocol(t *testing.T) protocols.Protocol {
 	}
 	return p
 }
+
 func fixture(t *testing.T, name string) traces.Trace {
 	t.Helper()
 	trace, e := traces.ParseTrace(mustRead(t, "../../examples/checkout/traces/"+name+".json"))
@@ -31,6 +33,7 @@ func fixture(t *testing.T, name string) traces.Trace {
 	}
 	return trace
 }
+
 func TestFormatResults(t *testing.T) {
 	p := protocol(t)
 	files, err := filepath.Glob("../../examples/checkout/traces/*.json")

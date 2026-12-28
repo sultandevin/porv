@@ -65,7 +65,20 @@ func (t *Telemetry) Record(name string, input Operation) string {
 	for _, s := range input.Predecessors {
 		values = append(values, map[string]string{"stringValue": s})
 	}
-	t.spans = append(t.spans, Span{input.TraceID, spanID, name, timestamp, timestamp, []Attribute{{"order.id", map[string]any{"stringValue": input.OrderID}}, {"porv.predecessors", map[string]any{"arrayValue": map[string]any{"values": values}}}}})
+	t.spans = append(
+		t.spans,
+		Span{
+			input.TraceID,
+			spanID,
+			name,
+			timestamp,
+			timestamp,
+			[]Attribute{
+				{"order.id", map[string]any{"stringValue": input.OrderID}},
+				{"porv.predecessors", map[string]any{"arrayValue": map[string]any{"values": values}}},
+			},
+		},
+	)
 	if input.Scenario == "dropped-telemetry" && name == "payment.succeeded" {
 		if t.dropped == nil {
 			t.dropped = map[string]bool{}
@@ -74,6 +87,7 @@ func (t *Telemetry) Record(name string, input Operation) string {
 	}
 	return input.TraceID + ":" + spanID
 }
+
 func (t *Telemetry) Export() Export {
 	spans := []Span{}
 	for _, s := range t.spans {
@@ -81,7 +95,11 @@ func (t *Telemetry) Export() Export {
 			spans = append(spans, s)
 		}
 	}
-	e := Export{ResourceSpans: []ResourceSpans{{Resource{[]Attribute{{"service.name", map[string]any{"stringValue": t.Service}}}}, []Scope{{spans}}}}}
+	e := Export{
+		ResourceSpans: []ResourceSpans{
+			{Resource{[]Attribute{{"service.name", map[string]any{"stringValue": t.Service}}}}, []Scope{{spans}}},
+		},
+	}
 	e.Porv.DroppedEvents = len(t.dropped)
 	return e
 }

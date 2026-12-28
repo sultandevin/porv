@@ -70,6 +70,7 @@ func NewCausalGraph(events []traces.Event) *CausalGraph {
 	sortStrings(g.Issues)
 	return g
 }
+
 func (g *CausalGraph) Reaches(from, to string) bool {
 	seen := map[string]bool{from: true}
 	queue := []string{from}
@@ -86,6 +87,7 @@ func (g *CausalGraph) Reaches(from, to string) bool {
 	}
 	return false
 }
+
 func (g *CausalGraph) HasCycle() bool {
 	degree := map[string]int{}
 	queue := []string{}
@@ -105,6 +107,7 @@ func (g *CausalGraph) HasCycle() bool {
 	}
 	return len(queue) != len(degree)
 }
+
 func (g *CausalGraph) ShortestBackwardPath(id string) []string {
 	queue := []string{id}
 	toward := map[string]string{}

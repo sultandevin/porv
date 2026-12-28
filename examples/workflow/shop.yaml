@@ -1,0 +1,19 @@
+# Listing 3.1 extended for S11: failed payment attempts may repeat at q1.
+name: checkout
+correlation: order.id
+initial: q0
+accepting: [q5]
+events:
+  c: {event: order.created,      service: order}
+  f: {event: payment.failed,     service: payment}
+  p: {event: payment.succeeded,  service: payment}
+  s: {event: shipping.started,   service: shipping}
+  n: {event: notification.sent,  service: notification}
+transitions:
+  - [q0, c, q1]
+  - [q1, f, q1]
+  - [q1, p, q2]
+  - [q2, s, q3]
+  - [q2, n, q4]
+  - [q3, n, q5]
+  - [q4, s, q5]

@@ -23,6 +23,7 @@ func recoverInput(err *error) {
 		}
 	}
 }
+
 func object(v any) map[string]any {
 	m, ok := v.(map[string]any)
 	if !ok || m == nil {
@@ -30,6 +31,7 @@ func object(v any) map[string]any {
 	}
 	return m
 }
+
 func array(v any) []any {
 	a, ok := v.([]any)
 	if !ok {
@@ -37,6 +39,7 @@ func array(v any) []any {
 	}
 	return a
 }
+
 func optArray(m map[string]any, k string) []any {
 	v, ok := m[k]
 	if !ok {
@@ -44,6 +47,7 @@ func optArray(m map[string]any, k string) []any {
 	}
 	return array(v)
 }
+
 func str(v any, nonempty bool) string {
 	s, ok := v.(string)
 	if !ok || nonempty && s == "" {
@@ -51,6 +55,7 @@ func str(v any, nonempty bool) string {
 	}
 	return s
 }
+
 func optionalString(m map[string]any, k, def string) string {
 	v, ok := m[k]
 	if !ok {
@@ -58,6 +63,7 @@ func optionalString(m map[string]any, k, def string) string {
 	}
 	return str(v, false)
 }
+
 func boolean(v any) bool {
 	b, ok := v.(bool)
 	if !ok {
@@ -65,6 +71,7 @@ func boolean(v any) bool {
 	}
 	return b
 }
+
 func strict(m map[string]any, keys ...string) {
 	allowed := map[string]bool{}
 	for _, k := range keys {
@@ -76,6 +83,7 @@ func strict(m map[string]any, keys ...string) {
 		}
 	}
 }
+
 func number(v any) float64 {
 	n, ok := v.(json.Number)
 	if !ok {
@@ -87,6 +95,7 @@ func number(v any) float64 {
 	}
 	return f
 }
+
 func integer(v any, safe bool) int64 {
 	f := number(v)
 	if f < 0 || math.Trunc(f) != f || safe && f > 9007199254740991 || f >= math.MaxInt64 {
@@ -94,6 +103,7 @@ func integer(v any, safe bool) int64 {
 	}
 	return int64(f)
 }
+
 func decodeJSON(data []byte) (any, error) {
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.UseNumber()
@@ -107,10 +117,20 @@ func decodeJSON(data []byte) (any, error) {
 	}
 	return v, nil
 }
+
 func parseEvent(value any) Event {
 	m := object(value)
 	strict(m, "id", "type", "service", "traceId", "spanId", "correlation", "attributes", "timestamp", "predecessors")
-	e := Event{ID: str(m["id"], true), Type: str(m["type"], true), Service: optionalString(m, "service", "unknown"), TraceID: str(m["traceId"], true), SpanID: str(m["spanId"], true), Correlation: map[string]string{}, Attributes: map[string]any{}, Predecessors: []string{}}
+	e := Event{
+		ID:           str(m["id"], true),
+		Type:         str(m["type"], true),
+		Service:      optionalString(m, "service", "unknown"),
+		TraceID:      str(m["traceId"], true),
+		SpanID:       str(m["spanId"], true),
+		Correlation:  map[string]string{},
+		Attributes:   map[string]any{},
+		Predecessors: []string{},
+	}
 	if v, ok := m["correlation"]; ok {
 		for k, v := range object(v) {
 			e.Correlation[k] = str(v, false)
@@ -134,6 +154,7 @@ func parseEvent(value any) Event {
 	}
 	return e
 }
+
 func assertUnique(events []Event) {
 	seen := map[string]bool{}
 	for _, e := range events {
@@ -143,6 +164,7 @@ func assertUnique(events []Event) {
 		seen[e.ID] = true
 	}
 }
+
 func normalized(m map[string]any, allowIssues bool) Trace {
 	if allowIssues {
 		strict(m, "events", "complete", "issues")
@@ -164,6 +186,7 @@ func normalized(m map[string]any, allowIssues bool) Trace {
 	}
 	return t
 }
+
 func ParseTrace(data []byte) (t Trace, err error) {
 	defer recoverInput(&err)
 	v, err := decodeJSON(data)
@@ -186,6 +209,7 @@ func ParseBenchmarkTrace(data []byte) (t Trace, err error) {
 	}
 	return normalized(object(v), true), nil
 }
+
 func scalarString(v any) (string, bool) {
 	switch v := v.(type) {
 	case string:

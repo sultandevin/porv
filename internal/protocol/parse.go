@@ -13,7 +13,10 @@ import (
 )
 
 var decimalScalar = regexp.MustCompile(`^[-+]?[0-9]+$`)
-var coreNumberScalar = regexp.MustCompile(`^(0o[0-7]+|0x[0-9a-fA-F]+|[-+]?(\.[0-9]+|[0-9]+\.[0-9]*|[0-9]+)([eE][-+]?[0-9]+)?|[-+]?\.(inf|Inf|INF)|\.(nan|NaN|NAN))$`)
+
+var coreNumberScalar = regexp.MustCompile(
+	`^(0o[0-7]+|0x[0-9a-fA-F]+|[-+]?(\.[0-9]+|[0-9]+\.[0-9]*|[0-9]+)([eE][-+]?[0-9]+)?|[-+]?\.(inf|Inf|INF)|\.(nan|NaN|NAN))$`,
+)
 
 // yaml.v3 also recognizes YAML 1.1 scalars. Preserve the original parser's
 // YAML 1.2 core semantics before decoding, including nodes reached by aliases.
@@ -52,6 +55,7 @@ func recoverInput(err *error) {
 		}
 	}
 }
+
 func object(v any) map[string]any {
 	m, ok := v.(map[string]any)
 	if !ok || m == nil {
@@ -59,6 +63,7 @@ func object(v any) map[string]any {
 	}
 	return m
 }
+
 func array(v any) []any {
 	a, ok := v.([]any)
 	if !ok {
@@ -66,6 +71,7 @@ func array(v any) []any {
 	}
 	return a
 }
+
 func str(v any, nonempty bool) string {
 	s, ok := v.(string)
 	if !ok || nonempty && s == "" {
@@ -73,6 +79,7 @@ func str(v any, nonempty bool) string {
 	}
 	return s
 }
+
 func strict(m map[string]any, keys ...string) {
 	allowed := map[string]bool{}
 	for _, k := range keys {
@@ -84,6 +91,7 @@ func strict(m map[string]any, keys ...string) {
 		}
 	}
 }
+
 func number(v any) float64 {
 	n, ok := v.(json.Number)
 	if !ok {
@@ -95,6 +103,7 @@ func number(v any) float64 {
 	}
 	return f
 }
+
 func integer(v any, safe bool) int64 {
 	f := number(v)
 	if f < 0 || math.Trunc(f) != f || safe && f > 9007199254740991 || f >= math.MaxInt64 {
@@ -102,6 +111,7 @@ func integer(v any, safe bool) int64 {
 	}
 	return int64(f)
 }
+
 func decodeJSON(data []byte) (any, error) {
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.UseNumber()
@@ -115,6 +125,7 @@ func decodeJSON(data []byte) (any, error) {
 	}
 	return v, nil
 }
+
 func ParseProtocol(source string) (p Protocol, err error) {
 	defer recoverInput(&err)
 	var node yaml.Node

@@ -14,9 +14,13 @@ import (
 const Usage = "Usage: porv verify --protocol <rules.yaml> --trace <trace.json> [--format text|json]"
 
 func Run(args []string, out, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "conform" {
+		return Conform(args[1:], out, stderr)
+	}
 	format := "text"
 	run := func() (int, error) {
-		if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") || len(args) == 2 && args[0] == "verify" && args[1] == "--help" {
+		if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") ||
+			len(args) == 2 && args[0] == "verify" && args[1] == "--help" {
 			fmt.Fprintln(out, Usage)
 			return 0, nil
 		}
@@ -26,7 +30,10 @@ func Run(args []string, out, stderr io.Writer) int {
 		options := map[string]string{}
 		for i := 1; i < len(args); i += 2 {
 			flag := args[i]
-			if i+1 >= len(args) || (flag != "--protocol" && flag != "--trace" && flag != "--format") || args[i+1] == "" || strings.HasPrefix(args[i+1], "--") || options[flag] != "" {
+			if i+1 >= len(args) || (flag != "--protocol" && flag != "--trace" && flag != "--format") ||
+				args[i+1] == "" ||
+				strings.HasPrefix(args[i+1], "--") ||
+				options[flag] != "" {
 				return 2, fmt.Errorf("Invalid or duplicate option: %s. %s", flag, Usage)
 			}
 			options[flag] = args[i+1]

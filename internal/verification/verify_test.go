@@ -23,6 +23,7 @@ func TestFixtureConformance(t *testing.T) {
 		})
 	}
 }
+
 func TestEvidenceRules(t *testing.T) {
 	p := protocol(t)
 	t.Run("every dependent", func(t *testing.T) {

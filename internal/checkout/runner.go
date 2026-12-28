@@ -57,6 +57,7 @@ func stopServices(processes []*serviceProcess) {
 		_ = p.log.Close()
 	}
 }
+
 func Run(ctx context.Context, scenario, output string, launch Launch) (run RunResult, err error) {
 	if !ValidScenario(scenario) {
 		return run, fmt.Errorf("Unknown scenario: %s", scenario)
@@ -77,7 +78,7 @@ func Run(ctx context.Context, scenario, output string, launch Launch) (run RunRe
 			trace.Porv.Complete = false
 			_ = WriteJSON(filepath.Join(dir, "trace.json"), trace)
 			_ = os.Remove(filepath.Join(dir, "result.json"))
-			_ = os.WriteFile(filepath.Join(dir, "error.txt"), []byte(err.Error()), 0644)
+			_ = os.WriteFile(filepath.Join(dir, "error.txt"), []byte(err.Error()), 0o644)
 			err = fmt.Errorf("Demo failed; evidence was not declared complete. Artifacts: %s: %w", dir, err)
 		}
 		stopServices(processes)
@@ -206,7 +207,7 @@ func Run(ctx context.Context, scenario, output string, launch Launch) (run RunRe
 	if err = ctx.Err(); err != nil {
 		return run, err
 	}
-	err = os.WriteFile(filepath.Join(dir, "result.json"), []byte(cli.FormatResult(run.Result, "json")), 0644)
+	err = os.WriteFile(filepath.Join(dir, "result.json"), []byte(cli.FormatResult(run.Result, "json")), 0o644)
 	return run, err
 }
 
@@ -242,6 +243,7 @@ type Launch struct {
 func (l Launch) Command(args ...string) *exec.Cmd {
 	return exec.Command(l.Executable, append(append([]string{}, l.Prefix...), args...)...)
 }
+
 func DefaultLaunch() Launch {
 	path, err := os.Executable()
 	if err != nil {
@@ -249,13 +251,14 @@ func DefaultLaunch() Launch {
 	}
 	return Launch{Executable: path}
 }
+
 func createRun(root, name string) (string, error) {
 	dir, err := filepath.Abs(filepath.Join(root, name+"-"+RandomID()))
 	if err != nil {
 		return "", err
 	}
 	for _, sub := range []string{"databases", "telemetry"} {
-		if err := os.MkdirAll(filepath.Join(dir, sub), 0755); err != nil {
+		if err := os.MkdirAll(filepath.Join(dir, sub), 0o755); err != nil {
 			return "", err
 		}
 	}
@@ -267,7 +270,7 @@ func WriteJSON(path string, value any) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, data, 0644)
+	return os.WriteFile(path, data, 0o644)
 }
 
 func OpenStore(path, name string) (*sql.DB, error) {
@@ -299,7 +302,14 @@ func mutate(db *sql.DB, query string, args ...any) error {
 	return transaction(db, func(tx *sql.Tx) error { _, err := tx.Exec(query, args...); return err })
 }
 
-func execute(ctx context.Context, name string, db *sql.DB, t *Telemetry, input Operation, urls Endpoints) (Receipt, error) {
+func execute(
+	ctx context.Context,
+	name string,
+	db *sql.DB,
+	t *Telemetry,
+	input Operation,
+	urls Endpoints,
+) (Receipt, error) {
 	switch name {
 	case "checkout":
 		return executeCheckout(ctx, db, t, input, urls)
@@ -312,6 +322,7 @@ func execute(ctx context.Context, name string, db *sql.DB, t *Telemetry, input O
 	}
 	return Receipt{}, fmt.Errorf("Unknown service: %s", name)
 }
+
 func Initialize(db *sql.DB, name string) error {
 	switch name {
 	case "checkout":

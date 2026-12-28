@@ -13,7 +13,6 @@ func TestCounterexamples(t *testing.T) {
 		v := r.Workflows[0].Violations[0]
 		equal(t, v.WitnessEventIDs, []string{"e1", "e3", "e4"})
 		equal(t, *v.RelatedUnorderedEventIDs, []string{"e2"})
-
 	})
 	t.Run("occurrence only limit plus one", func(t *testing.T) {
 		r := verification.Verify(p, fixture(t, "invalid-duplicate-shipment"))

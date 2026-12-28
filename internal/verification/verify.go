@@ -56,7 +56,10 @@ func Verify(p protocols.Protocol, t traces.Trace) VerificationResult {
 		key := e.Correlation[attribute]
 		if key == "" {
 			if relevant[e.Type] {
-				issues = append(issues, fmt.Sprintf("Relevant event %s lacks correlation attribute %s", e.ID, attribute))
+				issues = append(
+					issues,
+					fmt.Sprintf("Relevant event %s lacks correlation attribute %s", e.ID, attribute),
+				)
 			}
 			continue
 		}
@@ -114,12 +117,20 @@ func Verify(p protocols.Protocol, t traces.Trace) VerificationResult {
 					if found {
 						continue
 					}
-					message := fmt.Sprintf("%s (%s) has no causal predecessor matching %s", dependent.Type, dependent.ID, p.Events[rule.Before].Match.Name)
+					message := fmt.Sprintf(
+						"%s (%s) has no causal predecessor matching %s",
+						dependent.Type,
+						dependent.ID,
+						p.Events[rule.Before].Match.Name,
+					)
 					if !t.Complete {
 						local = append(local, message+"; causal evidence is not declared complete")
 						continue
 					}
-					violations = append(violations, orderingViolation(graph, prerequisites, dependent, rule.ID, message))
+					violations = append(
+						violations,
+						orderingViolation(graph, prerequisites, dependent, rule.ID, message),
+					)
 				}
 			} else {
 				matches := match(rule.Event)
