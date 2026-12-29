@@ -1,0 +1,5 @@
+Package {
+    name: "conformance_eval"
+    version: "0.1.0"
+    entry: "conformance_eval.main"
+}

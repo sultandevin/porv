@@ -1,0 +1,128 @@
+namespace conformance_eval
+
+// Command conformance-eval runs the synthetic conformance experiments described
+// by a manifest and writes raw CSV results.
+
+priv struct CliOptions {
+    manifest: str
+    out: str
+    only: str
+}
+
+priv fn parse_flag_value(args: [str], mut i: u64, flag_name: str) -> Option<str> fails { ManifestError } {
+    let a = args[i]
+    let dd = "--$flag_name"
+    let sd = "-$flag_name"
+    if a == dd || a == sd {
+        if i + 1 >= args.len() {
+            fail ManifestError { message: "flag $a needs an argument" }
+        }
+        i += 1
+        return .Some(args[i].clone())
+    }
+    let ddeq = "--$flag_name="
+    let sdeq = "-$flag_name="
+    if a.starts_with(ddeq) {
+        return .Some(a[ddeq.len()..a.len()].clone())
+    }
+    if a.starts_with(sdeq) {
+        return .Some(a[sdeq.len()..a.len()].clone())
+    }
+    .None
+}
+
+priv fn parse_args(args: [str]) -> CliOptions fails { ManifestError } {
+    let manifest = "experiments/manifest.json"
+    let out = ""
+    let only = "all"
+    let i: u64 = 0
+    while i < args.len() {
+        let a = args[i]
+        if a == "--" {
+            break
+        }
+        if parse_flag_value(args, mut i, "manifest")? is .Some(v) {
+            manifest = move v
+        } else if parse_flag_value(args, mut i, "out")? is .Some(v) {
+            out = move v
+        } else if parse_flag_value(args, mut i, "only")? is .Some(v) {
+            only = move v
+        } else {
+            fail ManifestError { message: "unknown flag: $a" }
+        }
+        i += 1
+    }
+    CliOptions { manifest, out, only }
+}
+
+priv fn run_main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    let args = std.os.args()
+    let opts = try { parse_args(args)? } catch {
+        e => {
+            std.sys.Stdio.eprintln(e.message)
+            return 2
+        }
+    }
+    let m = try { load_manifest(opts.manifest)? } catch {
+        e => {
+            std.sys.Stdio.eprintln(e.message)
+            return 2
+        }
+    }
+    let dir = if opts.out == "" {
+        std.path.join(".evaluation-runs", "conformance-${m.version}")
+    } else {
+        opts.out
+    }
+    try { std.sys.Fs.make_dir_all(dir)? } catch {
+        e => {
+            std.sys.Stdio.eprintln("mkdir $dir: ${e.kind.message()}")
+            return 2
+        }
+    }
+    let _ = try { std.sys.Fs.copy_file(opts.manifest, std.path.join(dir, "manifest.json"))? } catch {
+        e => {
+            std.sys.Stdio.eprintln("copy manifest: ${e.kind.message()}")
+            return 2
+        }
+    }
+    try { write_environment(dir)? } catch {
+        e => {
+            std.sys.Stdio.eprintln("write environment: ${e.kind.message()}")
+            return 2
+        }
+    }
+    let code: u8 = 0
+    if opts.only == "all" || opts.only == "suite" {
+        let bad = try { suite(m, dir)? } catch {
+            e => {
+                std.sys.Stdio.eprintln("suite: ${e.kind.message()}")
+                return 2
+            }
+        }
+        if bad > 0 {
+            code = 1
+        }
+    }
+    if opts.only == "all" || opts.only == "corpus" {
+        try { corpus(m, dir)? } catch {
+            e => {
+                std.sys.Stdio.eprintln("corpus: ${e.kind.message()}")
+                return 2
+            }
+        }
+    }
+    try { std.sys.Stdio.write_out("$dir\n")? } catch {
+        e => {
+            std.sys.Stdio.eprintln("stdout: ${e.kind.message()}")
+            return 2
+        }
+    }
+    code
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        run_main()
+    }
+}

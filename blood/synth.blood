@@ -1,0 +1,321 @@
+namespace conformance_eval
+
+// 1-to-1 port of internal/synth/synth.go from Go to Blood.
+// Generates labeled synthetic workflow observations with a controlled poset
+// width and acceptance class (experiments E1 to E3).
+
+// Acceptance classes of a complete observation with respect to its model.
+pub const CLASS_ALL: str = "all"
+pub const CLASS_NONE: str = "none"
+pub const CLASS_MIXED: str = "mixed"
+
+pub struct SynthError {
+    pub message: str
+}
+
+pub struct SynthSpec {
+    pub n: i64
+    pub w: i64
+    pub states: i64
+    pub class: str
+    pub density: f64
+    pub seed: i64
+}
+
+pub struct SynthCase {
+    pub spec: SynthSpec
+    pub obs: Observation
+    pub dfa: DFA
+    pub width: i64
+    pub accepted: f64
+    pub total: f64
+    pub label: Verdict
+    pub order: Vec<i64>
+    pub tries: i64
+}
+
+priv struct GraphResult {
+    obs: Observation
+    perm: Vec<i64>
+}
+
+priv fn format_event_id(id: u64) -> str {
+    if id < 10 {
+        return "e00$id"
+    }
+    if id < 100 {
+        return "e0$id"
+    }
+    "e$id"
+}
+
+// graph builds W service chains of total size N with random forward
+// cross-chain edges. IDs are a random permutation so candidate order is not
+// the generation order.
+priv fn graph(mut r: GoRand, n: i64, w: i64, density: f64) -> GraphResult {
+    let nu = n.to_u64()
+    let wu = w.to_u64()
+    let lengths: Vec<i64> = Vec.filled(wu, 1)
+    for _ in w..n {
+        let idx = r.intn(w).to_u64()
+        lengths[idx] += 1
+    }
+    // Random interleaving gives each node a global rank.
+    let labels: Vec<i64> = Vec.with_capacity(nu)
+    for c in 0..wu {
+        let l = lengths[c]
+        for _ in 0..l {
+            labels.push(c.to_i64())
+        }
+    }
+    r.shuffle_i64(mut labels)
+    let perm = r.perm(n) // rank -> node index
+    let ids: Vec<str> = Vec.filled(nu, "")
+    for rank in 0..nu {
+        let v = perm[rank].to_u64()
+        ids[v] = format_event_id(v)
+    }
+    let nodes: Vec<Node> = Vec.with_capacity(nu)
+    for _ in 0..nu {
+        nodes.push(Node {
+            id: ""
+            service: ""
+            symbol: 0
+            time: 0
+            has_time: false
+            preds: []
+        })
+    }
+    let last: Vec<i64> = Vec.filled(wu, -1)
+    let chain_of: Vec<i64> = Vec.filled(nu, 0)
+    let denom: i64 = if n - 1 > 1 { n - 1 } else { 1 }
+    let p: f64 = density / denom.to_f64()
+    for rank in 0..nu {
+        let vi = perm[rank]
+        let v = vi.to_u64()
+        let c = labels[rank]
+        let cu = c.to_u64()
+        chain_of[v] = c
+        let preds: Vec<u64> = []
+        if last[cu] >= 0 {
+            preds.push(last[cu].to_u64())
+        }
+        for earlier in 0..rank {
+            let u = perm[earlier].to_u64()
+            if chain_of[u] != c && r.float64() < p {
+                preds.push(u)
+            }
+        }
+        preds.sort()
+        last[cu] = vi
+        nodes[v] = Node {
+            id: ids[v].clone()
+            service: "s$c"
+            symbol: 0
+            time: 0
+            has_time: false
+            preds: move preds
+        }
+    }
+    let obs = Observation {
+        key: "w"
+        nodes: move nodes
+        complete: true
+        issues: []
+    }
+    GraphResult { obs, perm }
+}
+
+// random_dfa is total over two symbols per service; accepting states are
+// assigned afterwards to reach the requested class.
+priv fn random_dfa(mut r: GoRand, w: i64, states: i64) -> DFA {
+    let su = states.to_u64()
+    let symbols: Vec<str> = []
+    let owner: Vec<str> = []
+    let event_type: Vec<str> = []
+    let xs: Vec<str> = ["a", "b"]
+    for c in 0..w {
+        for x in xs {
+            symbols.push("$x$c")
+            owner.push("s$c")
+            event_type.push("$x$c")
+        }
+    }
+    let num_syms = symbols.len()
+    let state_names: Vec<str> = Vec.with_capacity(su)
+    let delta: Vec<Vec<i64>> = Vec.with_capacity(su)
+    for q in 0..states {
+        state_names.push("q$q")
+        let row: Vec<i64> = Vec.filled(num_syms, 0)
+        for a in 0..num_syms {
+            row[a] = r.intn(states)
+        }
+        delta.push(move row)
+    }
+    DFA {
+        states: move state_names
+        symbols: move symbols
+        owner: move owner
+        event_type: move event_type
+        initial: 0
+        accepting: Vec.filled(su, false)
+        delta: move delta
+    }
+}
+
+priv fn pick(mut r: GoRand, xs: [i64]) -> Vec<i64> {
+    let ys: Vec<i64> = Vec.with_capacity(xs.len())
+    for x in xs {
+        ys.push(x)
+    }
+    r.shuffle_i64(mut ys)
+    let k = 1 + r.intn(ys.len().to_i64())
+    ys.slice(0, k.to_u64())
+}
+
+// generate draws graphs and models until both the verified width and the
+// acceptance class match the spec, up to max_tries attempts.
+pub fn generate(s: SynthSpec, max_tries: i64) -> SynthCase fails { SynthError } {
+    if s.w < 1 || s.n < s.w || s.states < 1 {
+        fail SynthError {
+            message: "infeasible spec n=${s.n} w=${s.w} states=${s.states} class=${s.class}"
+        }
+    }
+    if s.w == 1 && s.class == CLASS_MIXED {
+        fail SynthError {
+            message: "width-one graphs have one extension; mixed is inapplicable"
+        }
+    }
+    let density: f64 = s.density
+    if density == 0.0 {
+        density = 1.0
+    }
+    let r = GoRand.new(s.seed)
+    for try_idx in 1..=max_tries {
+        let g = graph(mut r, s.n, s.w, density)
+        let o = g.obs
+        let perm = g.perm
+        if o.width() != s.w {
+            // Too many cross edges collapse the width; retry sparser.
+            density *= 0.97
+            continue
+        }
+        let d = random_dfa(mut r, s.w, s.states)
+        for v in 0..o.nodes.len() {
+            let c: i64 = 0
+            let svc = o.nodes[v].service
+            if svc.starts_with("s") {
+                c = std.num.parse_i64(svc[1..svc.len()]) catch { _ => 0 }
+            }
+            o.nodes[v].symbol = 2 * c + r.intn(2)
+        }
+        let count1 = count_extensions(o, d)
+        let total = count1.total
+        let reached: Vec<i64> = []
+        let unreached: Vec<i64> = []
+        for q in 0..count1.final_states.len() {
+            if count1.final_states[q] > 0.0 {
+                reached.push(q.to_i64())
+            } else {
+                unreached.push(q.to_i64())
+            }
+        }
+        let accept: Vec<i64> = []
+        if s.class == CLASS_ALL {
+            accept = move reached
+        } else if s.class == CLASS_NONE {
+            if unreached.len() == 0 {
+                continue
+            }
+            accept = pick(mut r, unreached)
+        } else if s.class == CLASS_MIXED {
+            if reached.len() < 2 {
+                continue
+            }
+            r.shuffle_i64(mut reached)
+            let k = 1 + r.intn(reached.len().to_i64() - 1)
+            accept = reached.slice(0, k.to_u64())
+        } else {
+            fail SynthError {
+                message: "unknown class \"${s.class}\""
+            }
+        }
+        for q in accept {
+            d.accepting[q.to_u64()] = true
+        }
+        let count2 = count_extensions(o, d)
+        if count2.total != total || count2.accepted != count2.accepted {
+            fail SynthError {
+                message: "inconsistent extension count"
+            }
+        }
+        let label: Verdict = if count2.accepted == 0.0 {
+            .Incompatible
+        } else {
+            .Compatible
+        }
+        return SynthCase {
+            spec: SynthSpec {
+                n: s.n
+                w: s.w
+                states: s.states
+                class: s.class.clone()
+                density: s.density
+                seed: s.seed
+            }
+            obs: move o
+            dfa: move d
+            width: s.w
+            accepted: count2.accepted
+            total
+            label
+            order: move perm
+            tries: try_idx
+        }
+    }
+    fail SynthError {
+        message: "no graph with width ${s.w} and class ${s.class} after ${max_tries} tries"
+    }
+}
+
+// SynthClock assigns timestamps by simulating the execution order with
+// exponential gaps (mean mean_gap units) and a fixed offset per service.
+// Service s0 is the reference clock. Bounds are |offset| + resolution.
+pub struct SynthClock {
+    pub mean_gap: f64
+    pub offset: i64
+    pub resolution: i64
+}
+
+pub fn SynthClock.apply(c: SynthClock, mut cs: SynthCase, seed: i64) -> Map<str, i64> {
+    let r = GoRand.new(seed)
+    let offsets: Map<str, i64> = Map.new()
+    let bounds: Map<str, i64> = Map.new()
+    let now: f64 = 0.0
+    for v in cs.order {
+        now += r.exp_float64() * c.mean_gap
+        let vi = v.to_u64()
+        let svc = cs.obs.nodes[vi].service.clone()
+        let off: i64 = 0
+        if offsets.get_view(svc) is .Some(existing) {
+            off = existing
+        } else {
+            if svc != "s0" && c.offset != 0 {
+                off = c.offset
+                if r.intn(2) == 0 {
+                    off = -off
+                }
+            }
+            offsets.insert(svc.clone(), off)
+            let abs_off = if off < 0 { -off } else { off }
+            bounds.insert(svc, abs_off + c.resolution)
+        }
+        let jitter: i64 = 0
+        if c.resolution > 0 {
+            jitter = r.int63n(2 * c.resolution + 1) - c.resolution
+        }
+        cs.obs.nodes[vi].time = now.to_i64() + off + jitter
+        cs.obs.nodes[vi].has_time = true
+    }
+    bounds
+}

@@ -1,0 +1,768 @@
+namespace conformance_eval
+
+// 1-to-1 port of internal/conformance/run.go from Go to Blood.
+// Runs the synthetic conformance experiments: the small-graph correctness suite
+// (E1), paired strategy decisions (E2), and width-controlled scaling (E3).
+// It writes raw CSV for the analysis scripts.
+
+pub struct ManifestError {
+    pub message: str
+}
+
+pub struct ClockSpec {
+    pub mean_gap: f64
+    pub resolution: i64
+    pub offsets: Vec<i64>
+    pub unit: str
+}
+
+pub struct LimitsSpec {
+    pub max_configs: i64
+    pub timeout_ms: i64
+}
+
+pub struct TimingSpec {
+    pub warmup: i64
+    pub reps: i64
+}
+
+pub struct SuiteSpec {
+    pub n_max: i64
+    pub seeds_per_cell: i64
+    pub states: i64
+}
+
+pub struct Manifest {
+    pub version: str
+    pub seed: i64
+    pub units: i64
+    pub n: Vec<i64>
+    pub w: Vec<i64>
+    pub states: i64
+    pub classes: Vec<str>
+    pub density: f64
+    pub max_tries: i64
+    pub clock: ClockSpec
+    pub k: Vec<f64>
+    pub limits: LimitsSpec
+    pub timing: TimingSpec
+    pub suite: SuiteSpec
+}
+
+pub fn Manifest.limits(m: Manifest) -> Limits {
+    let timeout_ns: u64 = if m.limits.timeout_ms > 0 {
+        m.limits.timeout_ms.to_u64() * 1_000_000
+    } else {
+        0
+    }
+    Limits {
+        max_configs: m.limits.max_configs
+        timeout_ns
+    }
+}
+
+priv fn read_i64_array(c: std.json.Cursor, key: str) -> Vec<i64> fails { std.json.Bad } {
+    let out: Vec<i64> = []
+    let .Some(cur) = c.opt_field(key)? else {
+        return out
+    }
+    while cur.next_elem()? is .Some(el) {
+        out.push(el.as_i64()?)
+    }
+    out
+}
+
+priv fn read_f64_array(c: std.json.Cursor, key: str) -> Vec<f64> fails { std.json.Bad } {
+    let out: Vec<f64> = []
+    let .Some(cur) = c.opt_field(key)? else {
+        return out
+    }
+    while cur.next_elem()? is .Some(el) {
+        out.push(el.as_f64()?)
+    }
+    out
+}
+
+priv fn read_str_array(c: std.json.Cursor, key: str) -> Vec<str> fails { std.json.Bad } {
+    let out: Vec<str> = []
+    let .Some(cur) = c.opt_field(key)? else {
+        return out
+    }
+    while cur.next_elem()? is .Some(el) {
+        out.push(el.as_str()?)
+    }
+    out
+}
+
+priv fn parse_manifest_cursor(bytes: [u8]) -> Manifest fails { std.json.Bad } {
+    let root = std.json.Cursor.new(bytes)
+    let validator = root
+    validator.skip_value()?
+    let version = root.str_or("version", "")?
+    let seed = root.i64_or("seed", 0)?
+    let units = root.i64_or("units", 0)?
+    let n = read_i64_array(root, "n")?
+    let w = read_i64_array(root, "w")?
+    let states = root.i64_or("states", 0)?
+    let classes = read_str_array(root, "classes")?
+    let density = root.f64_or("density", 0.0)?
+    let max_tries = root.i64_or("maxTries", 0)?
+    let k = read_f64_array(root, "intervalK")?
+    let clock = if root.opt_field("clock")? is .Some(cc) {
+        ClockSpec {
+            mean_gap: cc.f64_or("meanGap", 0.0)?
+            resolution: cc.i64_or("resolution", 0)?
+            offsets: read_i64_array(cc, "offsets")?
+            unit: cc.str_or("unit", "")?
+        }
+    } else {
+        ClockSpec {
+            mean_gap: 0.0
+            resolution: 0
+            offsets: []
+            unit: ""
+        }
+    }
+    let limits = if root.opt_field("limits")? is .Some(lc) {
+        LimitsSpec {
+            max_configs: lc.i64_or("maxConfigs", 0)?
+            timeout_ms: lc.i64_or("timeoutMs", 0)?
+        }
+    } else {
+        LimitsSpec { max_configs: 0, timeout_ms: 0 }
+    }
+    let timing = if root.opt_field("timing")? is .Some(tc) {
+        TimingSpec {
+            warmup: tc.i64_or("warmup", 0)?
+            reps: tc.i64_or("reps", 0)?
+        }
+    } else {
+        TimingSpec { warmup: 0, reps: 0 }
+    }
+    let suite_spec = if root.opt_field("suite")? is .Some(sc) {
+        SuiteSpec {
+            n_max: sc.i64_or("nMax", 0)?
+            seeds_per_cell: sc.i64_or("seedsPerCell", 0)?
+            states: sc.i64_or("states", 0)?
+        }
+    } else {
+        SuiteSpec { n_max: 0, seeds_per_cell: 0, states: 0 }
+    }
+    Manifest {
+        version
+        seed
+        units
+        n
+        w
+        states
+        classes
+        density
+        max_tries
+        clock
+        k
+        limits
+        timing
+        suite: suite_spec
+    }
+}
+
+pub fn parse_manifest(bytes: [u8]) -> Manifest fails { ManifestError } {
+    let m = try { parse_manifest_cursor(bytes)? } catch {
+        b => fail ManifestError { message: "manifest: ${b.format_in(bytes)}" }
+    }
+    if m.units < 1 || m.states < 1 || m.n.len() == 0 || m.w.len() == 0 || m.classes.len() == 0 {
+        fail ManifestError { message: "manifest: units, states, n, w and classes are required" }
+    }
+    if m.max_tries == 0 {
+        m.max_tries = 5000
+    }
+    m
+}
+
+pub fn load_manifest(path: str) -> Manifest needs { std.sys.Fs } fails { ManifestError } {
+    let bytes = try { std.sys.Fs.read(path)? } catch {
+        e => fail ManifestError { message: "open $path: ${e.kind.message()}" }
+    }
+    parse_manifest(bytes)?
+}
+
+// RFC-4180 CSV writer buffered into std.bytes.Bytes.
+priv struct CsvWriter {
+    buf: std.bytes.Bytes
+    col: u64
+}
+
+priv fn csv_needs_quote(s: str) -> bool {
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b == ',' || b == '"' || b == '\n' || b == '\r' {
+            return true
+        }
+    }
+    false
+}
+
+priv fn CsvWriter.new(header: [str]) -> CsvWriter {
+    let w = CsvWriter { buf: std.bytes.Bytes.new(), col: 0 }
+    for h in header {
+        w.cell(h)
+    }
+    w.end_row()
+    w
+}
+
+priv fn CsvWriter.cell(mut w: CsvWriter, f: str) {
+    if w.col > 0 {
+        w.buf.push_byte(',')
+    }
+    if csv_needs_quote(f) {
+        w.buf.push_byte('"')
+        for j in 0..f.len() {
+            let b = f.byte(j)
+            if b == '"' {
+                w.buf.push_byte('"')
+            }
+            w.buf.push_byte(b)
+        }
+        w.buf.push_byte('"')
+    } else {
+        w.buf.push_str(f)
+    }
+    w.col += 1
+}
+
+priv fn CsvWriter.end_row(mut w: CsvWriter) {
+    w.buf.push_byte('\n')
+    w.col = 0
+}
+
+priv fn CsvWriter.write_to(move w: CsvWriter, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write(path, std.bytes.Bytes.into_vec(move w.buf))?
+}
+
+priv fn bool_str(b: bool) -> str {
+    if b { "true" } else { "false" }
+}
+
+// Formats float64 counts (exact integers for n <= 20) in a compact form
+// matching Go's fmt.Sprint(float64) (%g) for integers < 1e6.
+priv fn format_count(x: f64) -> str {
+    if x >= 0.0 && x < 1_000_000.0 {
+        let xi = x.to_i64()
+        if xi.to_f64() == x {
+            return "$xi"
+        }
+    }
+    let s: str = ""
+    std.text.push_f64_shortest_compact(mut s, x)
+    s
+}
+
+priv fn class_index(c: str) -> i64 {
+    if c == CLASS_ALL {
+        return 0
+    }
+    if c == CLASS_NONE {
+        return 1
+    }
+    2
+}
+
+priv fn format_cell_name(n: i64, w: i64, class: str) -> str {
+    if n >= 0 && n < 10 {
+        return "n0$n-w$w-$class"
+    }
+    "n$n-w$w-$class"
+}
+
+priv fn clone_dfa(d: DFA) -> DFA {
+    let delta: Vec<Vec<i64>> = Vec.with_capacity(d.delta.len())
+    for row in d.delta {
+        delta.push(row.clone())
+    }
+    DFA {
+        states: d.states.clone()
+        symbols: d.symbols.clone()
+        owner: d.owner.clone()
+        event_type: d.event_type.clone()
+        initial: d.initial
+        accepting: d.accepting.clone()
+        delta
+    }
+}
+
+priv fn clone_projections(p: Projections) -> Projections {
+    let m: Map<str, DFA> = Map.new()
+    p.map.for_each { svc, d =>
+        m.insert(svc.clone(), clone_dfa(d))
+    }
+    Projections { map: move m }
+}
+
+// suite is E1: on every small graph, the memoized search (with and without the
+// local check) must agree with independent enumeration, and both oracles must
+// agree with each other. It returns the number of disagreements.
+pub fn suite(m: Manifest, dir: str) -> i64 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let out = CsvWriter.new([
+        "n",
+        "w",
+        "class",
+        "seed",
+        "accepted_orders",
+        "total_orders",
+        "oracle",
+        "search",
+        "search_local",
+        "dp_agrees",
+        "agree",
+    ])
+    let states = if m.suite.states == 0 { m.states } else { m.suite.states }
+    let bad: i64 = 0
+    let total: i64 = 0
+    let skipped: i64 = 0
+    let ws: [i64; 4] = [1, 2, 3, 4]
+    let classes: [str; 3] = [CLASS_ALL, CLASS_NONE, CLASS_MIXED]
+    for n in 1..=m.suite.n_max {
+        for w in ws {
+            if w > n {
+                continue
+            }
+            for class in classes {
+                for i in 0..m.suite.seeds_per_cell {
+                    let seed = m.seed + (1_000_000 * n + 10_000 * w + 100 * class_index(class) + i)
+                    let cs = try {
+                        generate(
+                            SynthSpec { n, w, states, class: class.clone(), density: 0.0, seed },
+                            m.max_tries,
+                        )?
+                    } catch {
+                        SynthError { .. } => {
+                            skipped += 1
+                            continue
+                        }
+                    }
+                    let eo = enumerate_orders(cs.obs, cs.dfa, 50_000_000)
+                    if !eo.complete {
+                        skipped += 1
+                        continue
+                    }
+                    let oracle: Verdict = if eo.accepted > 0 { .Compatible } else { .Incompatible }
+                    let lim = Limits { max_configs: 0, timeout_ns: 0 }
+                    let plain = check(cs.obs, cs.dfa, CheckOptions { limits: lim, local_check: false, projections: .None })
+                    let local = check(cs.obs, cs.dfa, CheckOptions { limits: lim, local_check: true, projections: .None })
+                    let dp = eo.accepted.to_f64() == cs.accepted && eo.total.to_f64() == cs.total
+                    let agree = plain.verdict == oracle && local.verdict == oracle && dp
+                    if !agree {
+                        bad += 1
+                    }
+                    total += 1
+                    out.cell("$n")
+                    out.cell("$w")
+                    out.cell(class)
+                    out.cell("$seed")
+                    out.cell("${eo.accepted}")
+                    out.cell("${eo.total}")
+                    out.cell(oracle.as_str())
+                    out.cell(plain.verdict.as_str())
+                    out.cell(local.verdict.as_str())
+                    out.cell(bool_str(dp))
+                    out.cell(bool_str(agree))
+                    out.end_row()
+                }
+            }
+        }
+    }
+    std.sys.Stdio.eprintln("suite: $total graphs, $bad disagreements, $skipped skipped (infeasible cell or seed)")
+    out.write_to(std.path.join(dir, "suite.csv"))?
+    bad
+}
+
+priv struct Cell {
+    name: str
+    n: i64
+    w: i64
+    class: str
+}
+
+priv fn timed_bounds(m: Manifest, mut cs: SynthCase, offset: i64, seed: i64) -> Map<str, i64> {
+    let clock = SynthClock {
+        mean_gap: m.clock.mean_gap
+        offset
+        resolution: m.clock.resolution
+    }
+    clock.apply(mut cs, seed)
+}
+
+priv fn write_decisions(
+    mut dec: CsvWriter,
+    m: Manifest,
+    c: Cell,
+    unit: i64,
+    mut cs: SynthCase,
+    seed: i64,
+    untimed: [Strategy],
+    proj: Projections,
+    lim: Limits,
+) {
+    let acc_s = format_count(cs.accepted)
+    let tot_s = format_count(cs.total)
+    for st in untimed {
+        let p_opt: Option<Projections> = if st.kind == .Existential {
+            .Some(clone_projections(proj))
+        } else {
+            .None
+        }
+        let res = st.run(cs.obs, cs.dfa, move p_opt, lim, { _ => .None })
+        dec.cell(c.name)
+        dec.cell("$unit")
+        dec.cell("${c.n}")
+        dec.cell("${c.w}")
+        dec.cell("${m.states}")
+        dec.cell(c.class)
+        dec.cell(cs.label.as_str())
+        dec.cell(acc_s)
+        dec.cell(tot_s)
+        dec.cell("")
+        dec.cell(st.name)
+        dec.cell(st.k_str)
+        dec.cell(res.verdict.as_str())
+        dec.cell(res.reason)
+        dec.cell("${res.configurations}")
+        dec.end_row()
+    }
+    for i in 0..m.clock.offsets.len() {
+        let offset = m.clock.offsets[i]
+        let bounds = timed_bounds(m, mut cs, offset, seed * 31 + i.to_i64())
+        let sts = timed_strategies(m.k)
+        for st in sts {
+            let res = st.run(cs.obs, cs.dfa, .None, lim, { node => bounds.lookup(node.service) })
+            dec.cell(c.name)
+            dec.cell("$unit")
+            dec.cell("${c.n}")
+            dec.cell("${c.w}")
+            dec.cell("${m.states}")
+            dec.cell(c.class)
+            dec.cell(cs.label.as_str())
+            dec.cell(acc_s)
+            dec.cell(tot_s)
+            dec.cell("$offset")
+            dec.cell(st.name)
+            dec.cell(st.k_str)
+            dec.cell(res.verdict.as_str())
+            dec.cell(res.reason)
+            dec.cell("${res.configurations}")
+            dec.end_row()
+        }
+    }
+}
+
+priv struct MeasureOutcome {
+    result: CheckResult
+    times: Vec<i64>
+}
+
+priv fn measure_strategy(
+    st: Strategy,
+    o: Observation,
+    d: DFA,
+    proj: Projections,
+    lim: Limits,
+    bound: Node -> Option<i64>,
+    warmup: i64,
+    reps: i64,
+) -> MeasureOutcome {
+    let needs_proj = st.kind == .Existential
+    for _ in 0..warmup {
+        let p_opt: Option<Projections> = if needs_proj {
+            .Some(clone_projections(proj))
+        } else {
+            .None
+        }
+        let _ = st.run(o, d, move p_opt, lim, bound)
+    }
+    let n_reps: u64 = if reps < 1 { 1 } else { reps.to_u64() }
+    let times: Vec<i64> = Vec.with_capacity(n_reps)
+    let res = CheckResult {
+        verdict: .Inconclusive
+        reason: ""
+        witness: []
+        configurations: 0
+        local_service: ""
+    }
+    for _ in 0..n_reps {
+        let p_opt: Option<Projections> = if needs_proj {
+            .Some(clone_projections(proj))
+        } else {
+            .None
+        }
+        let start = std.perf.now_ns()
+        res = st.run(o, d, move p_opt, lim, bound)
+        let elapsed = (std.perf.now_ns() - start).to_i64()
+        times.push(elapsed)
+    }
+    times.sort()
+    MeasureOutcome { result: move res, times: move times }
+}
+
+priv fn quantile(sorted: [i64], p: f64) -> i64 {
+    let i = (p * (sorted.len() - 1).to_f64()).to_u64()
+    sorted[i]
+}
+
+priv fn write_timing(
+    mut tim: CsvWriter,
+    m: Manifest,
+    c: Cell,
+    unit: i64,
+    mut cs: SynthCase,
+    seed: i64,
+    untimed: [Strategy],
+    proj: Projections,
+    lim: Limits,
+) {
+    for st in untimed {
+        let mo = measure_strategy(
+            st,
+            cs.obs,
+            cs.dfa,
+            proj,
+            lim,
+            { _ => .None },
+            m.timing.warmup,
+            m.timing.reps,
+        )
+        tim.cell(c.name)
+        tim.cell("$unit")
+        tim.cell("${c.n}")
+        tim.cell("${c.w}")
+        tim.cell("${m.states}")
+        tim.cell(c.class)
+        tim.cell(st.name)
+        tim.cell(mo.result.verdict.as_str())
+        tim.cell("${mo.result.configurations}")
+        tim.cell("${quantile(mo.times, 0.5)}")
+        tim.cell("${quantile(mo.times, 0.25)}")
+        tim.cell("${quantile(mo.times, 0.75)}")
+        tim.cell("${mo.times[0]}")
+        tim.cell("${mo.times[mo.times.len() - 1]}")
+        tim.cell("${mo.times.len()}")
+        tim.end_row()
+    }
+    let bounds = timed_bounds(m, mut cs, 0, seed * 31)
+    let ks: [f64; 1] = [1.0]
+    let sts = timed_strategies(ks)
+    for st in sts {
+        let mo = measure_strategy(
+            st,
+            cs.obs,
+            cs.dfa,
+            proj,
+            lim,
+            { node => bounds.lookup(node.service) },
+            m.timing.warmup,
+            m.timing.reps,
+        )
+        tim.cell(c.name)
+        tim.cell("$unit")
+        tim.cell("${c.n}")
+        tim.cell("${c.w}")
+        tim.cell("${m.states}")
+        tim.cell(c.class)
+        tim.cell(st.name)
+        tim.cell(mo.result.verdict.as_str())
+        tim.cell("${mo.result.configurations}")
+        tim.cell("${quantile(mo.times, 0.5)}")
+        tim.cell("${quantile(mo.times, 0.25)}")
+        tim.cell("${quantile(mo.times, 0.75)}")
+        tim.cell("${mo.times[0]}")
+        tim.cell("${mo.times[mo.times.len() - 1]}")
+        tim.cell("${mo.times.len()}")
+        tim.end_row()
+    }
+}
+
+priv fn run_cell(
+    m: Manifest,
+    c: Cell,
+    mut dec: CsvWriter,
+    mut tim: CsvWriter,
+    mut cells: CsvWriter,
+) needs { std.sys.Stdio } {
+    if c.w > c.n || (c.w == 1 && c.class == CLASS_MIXED) {
+        let reason = "width exceeds n or width one has a single extension"
+        cells.cell(c.name)
+        cells.cell("${c.n}")
+        cells.cell("${c.w}")
+        cells.cell(c.class)
+        cells.cell("inapplicable")
+        cells.cell(reason)
+        cells.cell("0")
+        cells.end_row()
+        return
+    }
+    let generated: i64 = 0
+    let lim = m.limits()
+    for unit in 0..m.units {
+        let seed = m.seed + (10_000_000 * c.n + 1_000_000 * c.w + 100_000 * class_index(c.class) + unit)
+        let cs = try {
+            generate(
+                SynthSpec { n: c.n, w: c.w, states: m.states, class: c.class.clone(), density: m.density, seed },
+                m.max_tries,
+            )?
+        } catch {
+            e => {
+                std.sys.Stdio.eprintln("${c.name} unit $unit: ${e.message}")
+                continue
+            }
+        }
+        generated += 1
+        let untimed = untimed_strategies()
+        let proj = new_projections(cs.dfa)
+        write_decisions(mut dec, m, c, unit, mut cs, seed, untimed, proj, lim)
+        write_timing(mut tim, m, c, unit, mut cs, seed, untimed, proj, lim)
+    }
+    let status = if generated < m.units { "short" } else { "ok" }
+    std.sys.Stdio.eprintln("${c.name}: $generated/${m.units} units")
+    cells.cell(c.name)
+    cells.cell("${c.n}")
+    cells.cell("${c.w}")
+    cells.cell(c.class)
+    cells.cell(status)
+    cells.cell("")
+    cells.cell("$generated")
+    cells.end_row()
+}
+
+// corpus runs E2 (decisions) and E3 (timing) on the main profile.
+pub fn corpus(m: Manifest, dir: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let dec = CsvWriter.new([
+        "cell",
+        "unit",
+        "n",
+        "w",
+        "states",
+        "class",
+        "label",
+        "accepted_orders",
+        "total_orders",
+        "offset",
+        "strategy",
+        "k",
+        "verdict",
+        "reason",
+        "configurations",
+    ])
+    let tim = CsvWriter.new([
+        "cell",
+        "unit",
+        "n",
+        "w",
+        "states",
+        "class",
+        "strategy",
+        "verdict",
+        "configurations",
+        "median_ns",
+        "p25_ns",
+        "p75_ns",
+        "min_ns",
+        "max_ns",
+        "reps",
+    ])
+    let cells = CsvWriter.new(["cell", "n", "w", "class", "status", "reason", "generated"])
+    for n in m.n {
+        for w in m.w {
+            for class in m.classes {
+                let c = Cell { name: format_cell_name(n, w, class), n, w, class: class.clone() }
+                run_cell(m, c, mut dec, mut tim, mut cells)
+            }
+        }
+    }
+    dec.write_to(std.path.join(dir, "decisions.csv"))?
+    tim.write_to(std.path.join(dir, "timing.csv"))?
+    cells.write_to(std.path.join(dir, "cells.csv"))?
+}
+
+priv fn pad2(v: i64) -> str {
+    if v < 10 { "0$v" } else { "$v" }
+}
+
+priv fn rfc3339_utc_now() -> str needs { std.sys.Clock } {
+    let ns = std.time.wall_ns()
+    let secs_total = ns / 1_000_000_000
+    let rem_ns = ns % 1_000_000_000
+    if rem_ns < 0 {
+        secs_total -= 1
+    }
+    let days = secs_total / 86_400
+    let day_secs = secs_total % 86_400
+    if day_secs < 0 {
+        days -= 1
+        day_secs += 86_400
+    }
+    if days >= std.time.CIVIL_MIN_DAY && days <= std.time.CIVIL_MAX_DAY {
+        let d = std.time.format_date(std.time.civil_from_days(days))
+        let h = day_secs / 3600
+        let min = (day_secs % 3600) / 60
+        let s = day_secs % 60
+        return "${d}T${pad2(h)}:${pad2(min)}:${pad2(s)}Z"
+    }
+    "1970-01-01T00:00:00Z"
+}
+
+priv fn target_os_name() -> str {
+    match std.os.target() {
+        .Linux => "linux"
+        .MacOs => "darwin"
+        .Windows => "windows"
+        .Wasm => "wasm"
+    }
+}
+
+priv fn host_arch_name() -> str {
+    match std.os.host_cpu() {
+        .X86_64 => "x86_64"
+        .Aarch64 => "aarch64"
+    }
+}
+
+priv fn cpu_model() -> str needs { std.sys.Fs } {
+    let text = try { std.sys.Fs.read_text("/proc/cpuinfo")? } catch {
+        _ => return ""
+    }
+    for line in text.lines() {
+        let idx = try { line.find(":")? } catch {
+            NotFound => continue
+        }
+        let key = line[0..idx].trim()
+        if key == "model name" {
+            return line[(idx + 1)..line.len()].trim()
+        }
+    }
+    ""
+}
+
+priv fn push_json_kv(mut buf: std.bytes.Bytes, key: str, val: str, comma: bool) {
+    let opts = std.json.PutStrOptions { escape_del: false, escape_non_ascii: false }
+    buf.push_str("  ")
+    std.json.push_str_with(mut buf, key, opts)
+    buf.push_str(": ")
+    std.json.push_str_with(mut buf, val, opts)
+    if comma {
+        buf.push_byte(',')
+    }
+    buf.push_byte('\n')
+}
+
+// write_environment records what the freeze sequence needs about the machine.
+pub fn write_environment(dir: str) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let buf = std.bytes.Bytes.new()
+    buf.push_str("{\n")
+    push_json_kv(mut buf, "arch", host_arch_name(), true)
+    push_json_kv(mut buf, "blood", "blood", true)
+    push_json_kv(mut buf, "cpuModel", cpu_model(), true)
+    push_json_kv(mut buf, "os", target_os_name(), true)
+    push_json_kv(mut buf, "started", rfc3339_utc_now(), false)
+    buf.push_str("}\n")
+    std.sys.Fs.write(std.path.join(dir, "environment.json"), std.bytes.Bytes.into_vec(move buf))?
+}
