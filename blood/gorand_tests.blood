@@ -1,0 +1,230 @@
+namespace conformance_eval
+
+priv fn assert_vec_i64_eq(actual: Vec<i64>, expected: Vec<i64>) {
+    assert actual.len() == expected.len()
+    for i in 0u64..actual.len() {
+        assert actual[i] == expected[i]
+    }
+}
+
+priv fn make_iota(n: i64) -> Vec<i64> {
+    let xs: Vec<i64> = Vec.with_capacity(n.to_u64())
+    for i in 0..n {
+        xs.push(i)
+    }
+    xs
+}
+
+test "gorand seed 20261222 matches Go 1.25" {
+    let r: GoRand = GoRand.new(20261222)
+    assert r.int63() == 339327140449267469
+    assert r.int63() == 6283166572413543471
+    assert r.int63() == 6736576383354163688
+    assert r.int63() == 1433459584487776845
+    assert r.int63() == 2463742338070933435
+    assert r.uint32() == 4177719582
+    assert r.int31() == 538929412
+    assert r.int63n(1) == 0
+    assert r.int63n(2) == 0
+    assert r.int63n(7) == 5
+    assert r.int63n(10) == 5
+    assert r.int63n(16) == 8
+    assert r.int63n(100) == 77
+    assert r.int63n(2147483647) == 1604443392
+    assert r.int63n(2147483648) == 370328507
+    assert r.int63n(1099511640121) == 14287094308
+    assert r.int31n(1) == 0
+    assert r.int31n(2) == 0
+    assert r.int31n(7) == 0
+    assert r.int31n(10) == 9
+    assert r.int31n(16) == 14
+    assert r.int31n(100) == 54
+    assert r.int31n(2147483647) == 1104842073
+    assert r.intn(1) == 0
+    assert r.intn(7) == 0
+    assert r.intn(10) == 7
+    assert r.intn(100) == 35
+    assert r.intn(2147483647) == 2033102659
+    assert r.intn(2147483648) == 119025770
+    assert r.intn(1099511640121) == 470488295211
+    assert r.float64().to_bits() == 0x3fdec939601003f0
+    assert r.float64().to_bits() == 0x3fe6d5abca23b7c6
+    assert r.float64().to_bits() == 0x3f8bf45fada427cc
+    assert r.float64().to_bits() == 0x3fe41a206da1fbbc
+    assert r.float64().to_bits() == 0x3fd83dbbec4c8f4f
+    assert r.exp_float64().to_bits() == 0x3fecd313ff0b71ea
+    assert r.exp_float64().to_bits() == 0x3fb2b627f1972440
+    assert r.exp_float64().to_bits() == 0x400cc858ab7c5b48
+    assert r.exp_float64().to_bits() == 0x3febc02f514ba4c4
+    assert r.exp_float64().to_bits() == 0x3ff8f20004bfa360
+    assert r.exp_float64().to_bits() == 0x3fefbc1eeb6b1b10
+    assert r.exp_float64().to_bits() == 0x3ff3bf701d299b1f
+    assert r.exp_float64().to_bits() == 0x3ff623bbd6a068f6
+    assert r.exp_float64().to_bits() == 0x400b3a6b4ac5fa44
+    assert r.exp_float64().to_bits() == 0x4008182b3fe061c1
+    assert_vec_i64_eq(r.perm(10), [6, 2, 4, 0, 3, 8, 7, 9, 1, 5])
+    let xs: Vec<i64> = make_iota(10)
+    r.shuffle_i64(mut xs)
+    assert_vec_i64_eq(xs, [1, 7, 8, 2, 4, 3, 0, 9, 5, 6])
+}
+
+test "gorand seed 1 matches Go 1.25" {
+    let r: GoRand = GoRand.new(1)
+    assert r.int63() == 5577006791947779410
+    assert r.int63() == 8674665223082153551
+    assert r.int63() == 6129484611666145821
+    assert r.int63() == 4037200794235010051
+    assert r.int63() == 3916589616287113937
+    assert r.uint32() == 2949882636
+    assert r.int31() == 140954425
+    assert r.int63n(1) == 0
+    assert r.int63n(2) == 0
+    assert r.int63n(7) == 0
+    assert r.int63n(10) == 4
+    assert r.int63n(16) == 7
+    assert r.int63n(100) == 74
+    assert r.int63n(2147483647) == 1698116023
+    assert r.int63n(2147483648) == 2092150027
+    assert r.int63n(1099511640121) == 65866129580
+    assert r.int31n(1) == 0
+    assert r.int31n(2) == 1
+    assert r.int31n(7) == 0
+    assert r.int31n(10) == 6
+    assert r.int31n(16) == 15
+    assert r.int31n(100) == 66
+    assert r.int31n(2147483647) == 1225511528
+    assert r.intn(1) == 0
+    assert r.intn(7) == 1
+    assert r.intn(10) == 7
+    assert r.intn(100) == 87
+    assert r.intn(2147483647) == 443632888
+    assert r.intn(2147483648) == 1987365748
+    assert r.intn(1099511640121) == 991666194108
+    assert r.float64().to_bits() == 0x3fe0c322cd6ee516
+    assert r.float64().to_bits() == 0x3f9cfb7bc50aea92
+    assert r.float64().to_bits() == 0x3fc44419db79420a
+    assert r.float64().to_bits() == 0x3fe36e9ec3e76876
+    assert r.float64().to_bits() == 0x3fef352de9568978
+    assert r.exp_float64().to_bits() == 0x3fc46925574e62b8
+    assert r.exp_float64().to_bits() == 0x3fe5bfc50fda21cf
+    assert r.exp_float64().to_bits() == 0x3fd0ab1b20deec04
+    assert r.exp_float64().to_bits() == 0x400f5ecfec623ba8
+    assert r.exp_float64().to_bits() == 0x3fc93bc9369e6e18
+    assert r.exp_float64().to_bits() == 0x3fb72618b72544b4
+    assert r.exp_float64().to_bits() == 0x3fd6a43abad0098c
+    assert r.exp_float64().to_bits() == 0x3ff0f8f86b615dff
+    assert r.exp_float64().to_bits() == 0x3fdf5d2e1442019b
+    assert r.exp_float64().to_bits() == 0x3ff8fdb49af3203a
+    assert_vec_i64_eq(r.perm(10), [9, 2, 0, 5, 3, 7, 8, 4, 1, 6])
+    let xs: Vec<i64> = make_iota(10)
+    r.shuffle_i64(mut xs)
+    assert_vec_i64_eq(xs, [9, 7, 3, 8, 4, 6, 1, 5, 2, 0])
+}
+
+test "gorand seed 0 matches Go 1.25" {
+    let r: GoRand = GoRand.new(0)
+    assert r.int63() == 8717895732742165505
+    assert r.int63() == 2259404117704393152
+    assert r.int63() == 6050128673802995827
+    assert r.int63() == 501233450539197794
+    assert r.int63() == 3390393562759376202
+    assert r.uint32() == 1243308993
+    assert r.int31() == 413258767
+    assert r.int63n(1) == 0
+    assert r.int63n(2) == 1
+    assert r.int63n(7) == 6
+    assert r.int63n(10) == 6
+    assert r.int63n(16) == 4
+    assert r.int63n(100) == 59
+    assert r.int63n(2147483647) == 145602539
+    assert r.int63n(2147483648) == 515354280
+    assert r.int63n(1099511640121) == 858722850029
+    assert r.int31n(1) == 0
+    assert r.int31n(2) == 0
+    assert r.int31n(7) == 1
+    assert r.int31n(10) == 4
+    assert r.int31n(16) == 11
+    assert r.int31n(100) == 68
+    assert r.int31n(2147483647) == 1095737066
+    assert r.intn(1) == 0
+    assert r.intn(7) == 2
+    assert r.intn(10) == 6
+    assert r.intn(100) == 52
+    assert r.intn(2147483647) == 611655120
+    assert r.intn(2147483648) == 4152324
+    assert r.intn(1099511640121) == 145034447091
+    assert r.float64().to_bits() == 0x3fbaa0b75bbfdd95
+    assert r.float64().to_bits() == 0x3fd438d3f2607432
+    assert r.float64().to_bits() == 0x3fc35d96c1b7b8e1
+    assert r.float64().to_bits() == 0x3fe767271f06c960
+    assert r.float64().to_bits() == 0x3fd41b510b7e2d10
+    assert r.exp_float64().to_bits() == 0x3fe973d16905f6d6
+    assert r.exp_float64().to_bits() == 0x3fe7760478078c3c
+    assert r.exp_float64().to_bits() == 0x3fdd0ea2f70ff732
+    assert r.exp_float64().to_bits() == 0x4009850cc0e7ad97
+    assert r.exp_float64().to_bits() == 0x3fb193b521e3fbb0
+    assert r.exp_float64().to_bits() == 0x3ff16118ee2a330f
+    assert r.exp_float64().to_bits() == 0x3fb9696a7284c3d0
+    assert r.exp_float64().to_bits() == 0x3fe0a52f08784f1e
+    assert r.exp_float64().to_bits() == 0x3fff162ad559f4ce
+    assert r.exp_float64().to_bits() == 0x400202709e24716f
+    assert_vec_i64_eq(r.perm(10), [2, 8, 7, 6, 3, 4, 1, 5, 0, 9])
+    let xs: Vec<i64> = make_iota(10)
+    r.shuffle_i64(mut xs)
+    assert_vec_i64_eq(xs, [1, 4, 9, 2, 8, 3, 0, 6, 5, 7])
+}
+
+test "gorand seed normalization and edge cases" {
+    let r: GoRand = GoRand.new(-42)
+    assert r.int63() == 5782451830478893995
+    assert r.int63() == 8611643025839646947
+    assert r.int63() == 3653247762971254806
+
+    r.seed(2147483647)
+    assert r.int63() == 8717895732742165505
+    r.seed(10000000000000)
+    assert r.int63() == 8806564497279175919
+    r.seed(-2147483647)
+    assert r.int63() == 8717895732742165505
+    r.seed(-2147483648)
+    assert r.int63() == 3644962268338389676
+
+    r.seed(7)
+    assert_vec_i64_eq(r.perm(0), [])
+    assert_vec_i64_eq(r.perm(1), [0])
+    assert r.int63() == 2135276795452531224
+
+    r.seed(7)
+    let empty: Vec<i64> = []
+    r.shuffle_i64(mut empty)
+    let one: Vec<i64> = [99]
+    r.shuffle_i64(mut one)
+    assert_vec_i64_eq(empty, [])
+    assert_vec_i64_eq(one, [99])
+    assert r.int63() == 8475284246537043955
+
+    r.seed(20261222)
+    assert_vec_i64_eq(r.perm(20), [12, 16, 13, 14, 11, 10, 9, 8, 4, 19, 2, 15, 17, 18, 5, 7, 3, 6, 1, 0])
+}
+
+test "gorand exp_float64 tail and long stream parity" {
+    let r: GoRand = GoRand.new(20261222)
+    let sum: f64 = 0.0
+    for k in 0..2000 {
+        let v: f64 = r.exp_float64()
+        if k == 1078 {
+            assert v.to_bits() == 0x40225866fdac8b05
+        }
+        sum += v
+    }
+    assert sum.to_bits() == 0x40a00b4473a49e8f
+    assert r.int63() == 4812717132053500716
+
+    let r2: GoRand = GoRand.new(1)
+    for k in 0..2094 {
+        let v: f64 = r2.exp_float64()
+        if k == 2093 {
+            assert v.to_bits() == 0x4021e9655163efdb
+        }
+    }
+}

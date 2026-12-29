@@ -1,0 +1,191 @@
+namespace conformance_eval
+
+// Port of internal/workflow/workflow_test.go.
+
+priv fn checkout_dfa() -> DFA {
+    // From examples/workflow/checkout.yaml:
+    // symbols (sorted): c (0), n (1), p (2), s (3)
+    // states: q0 (0), q1 (1), q2 (2), q3 (3), q4 (4), q5 (5)
+    let delta: Vec<Vec<i64>> = [
+        [1, -1, -1, -1],
+        [-1, -1, 2, -1],
+        [-1, 4, -1, 3],
+        [-1, 5, -1, -1],
+        [-1, -1, -1, 5],
+        [-1, -1, -1, -1],
+    ]
+    DFA {
+        states: ["q0", "q1", "q2", "q3", "q4", "q5"]
+        symbols: ["c", "n", "p", "s"]
+        owner: ["order", "notification", "payment", "shipping"]
+        event_type: ["order.created", "notification.sent", "payment.succeeded", "shipping.started"]
+        initial: 0
+        accepting: [false, false, false, false, false, true]
+        delta
+    }
+}
+
+priv struct TestEv {
+    id: str
+    typ: str
+    svc: str
+    time: i64
+    preds: Vec<str>
+}
+
+priv fn make_obs(d: DFA, complete: bool, events: [TestEv]) -> Observation {
+    let index: Map<str, u64> = Map.new()
+    for i in 0..events.len() {
+        index.insert(events[i].id.clone(), i)
+    }
+    let nodes: Vec<Node> = Vec.with_capacity(events.len())
+    for e in events {
+        let ps: Vec<u64> = []
+        for p in e.preds {
+            if index.get_view(p) is .Some(pi) {
+                ps.push(pi)
+            }
+        }
+        nodes.push(Node {
+            id: e.id.clone()
+            service: e.svc.clone()
+            symbol: d.symbol_of(e.typ)
+            time: e.time
+            has_time: true
+            preds: move ps
+        })
+    }
+    Observation { key: "42", nodes, complete, issues: [] }
+}
+
+// Tabel 3.3: shipping's clock lags 400 ms.
+priv fn worked_example(d: DFA) -> Observation {
+    make_obs(d, true, [
+        TestEv { id: "e1", typ: "order.created", svc: "order", time: 120, preds: [] },
+        TestEv { id: "e2", typ: "payment.succeeded", svc: "payment", time: 410, preds: ["e1"] },
+        TestEv { id: "e3", typ: "shipping.started", svc: "shipping", time: 250, preds: ["e2"] },
+        TestEv { id: "e4", typ: "notification.sent", svc: "notification", time: 630, preds: ["e2"] },
+    ])
+}
+
+test "worked example" {
+    let d = checkout_dfa()
+    let o = worked_example(d)
+    let locals: Vec<bool> = [false, true]
+    for local in locals {
+        let r = check(o, d, CheckOptions { limits: default_limits(), local_check: local, projections: .None })
+        assert r.verdict == .Compatible
+        assert r.witness.len() == 4
+        assert r.witness[2] == "e3"
+    }
+    let tr = timestamp(o, d)
+    assert tr.verdict == .Incompatible
+    assert tr.reason.contains("contradicts a recorded causal edge")
+
+    let topr = topological(o, d)
+    assert topr.verdict == .Compatible
+
+    let ir = interval(o, d, { _ => .Some(500) }, 1.0)
+    assert ir.verdict == .Inconclusive
+
+    let eo = enumerate_orders(o, d, 1000)
+    assert eo.complete
+    assert eo.accepted == 2
+    assert eo.total == 2
+
+    let co = count_extensions(o, d)
+    assert co.accepted == 2.0
+    assert co.total == 2.0
+}
+
+// S4 wrong variant: shipping is recorded before payment.
+test "early shipping rejected but multitrace accepts" {
+    let d = checkout_dfa()
+    let o = make_obs(d, true, [
+        TestEv { id: "e1", typ: "order.created", svc: "order", time: 1, preds: [] },
+        TestEv { id: "e2", typ: "payment.succeeded", svc: "payment", time: 4, preds: ["e1", "e3"] },
+        TestEv { id: "e3", typ: "shipping.started", svc: "shipping", time: 2, preds: ["e1"] },
+        TestEv { id: "e4", typ: "notification.sent", svc: "notification", time: 3, preds: ["e1"] },
+    ])
+    let locals: Vec<bool> = [false, true]
+    for local in locals {
+        let r = check(o, d, CheckOptions { limits: default_limits(), local_check: local, projections: .None })
+        assert r.verdict == .Incompatible
+    }
+    let mr = multitrace(o, d, default_limits())
+    assert mr.verdict == .Compatible
+}
+
+// S6: duplicate shipment is rejected by the shipping projection.
+test "duplicate shipment local error" {
+    let d = checkout_dfa()
+    let o = make_obs(d, true, [
+        TestEv { id: "e1", typ: "order.created", svc: "order", time: 1, preds: [] },
+        TestEv { id: "e2", typ: "payment.succeeded", svc: "payment", time: 2, preds: ["e1"] },
+        TestEv { id: "e3", typ: "shipping.started", svc: "shipping", time: 3, preds: ["e2"] },
+        TestEv { id: "e4", typ: "notification.sent", svc: "notification", time: 4, preds: ["e2"] },
+        TestEv { id: "e5", typ: "shipping.started", svc: "shipping", time: 5, preds: ["e3"] },
+    ])
+    let r = check(o, d, CheckOptions { limits: default_limits(), local_check: true, projections: .None })
+    assert r.verdict == .Incompatible
+    assert r.local_service == "shipping"
+    let r2 = check(o, d, CheckOptions { limits: default_limits(), local_check: false, projections: .None })
+    assert r2.verdict == .Incompatible
+}
+
+// S5: payment never happened; the payment projection rejects the empty word.
+test "missing payment local error" {
+    let d = checkout_dfa()
+    let o = make_obs(d, true, [
+        TestEv { id: "e1", typ: "order.created", svc: "order", time: 1, preds: [] },
+        TestEv { id: "e3", typ: "shipping.started", svc: "shipping", time: 3, preds: ["e1"] },
+        TestEv { id: "e4", typ: "notification.sent", svc: "notification", time: 4, preds: ["e1"] },
+    ])
+    let r = check(o, d, CheckOptions { limits: default_limits(), local_check: true, projections: .None })
+    assert r.verdict == .Incompatible
+    assert r.local_service == "payment"
+}
+
+test "evidence gate and cutoff" {
+    let d = checkout_dfa()
+    let o1 = worked_example(d)
+    o1.complete = false
+    let r1 = check(o1, d, CheckOptions { limits: default_limits(), local_check: false, projections: .None })
+    assert r1.verdict == .Inconclusive
+
+    let o2 = worked_example(d)
+    o2.nodes[0].preds = [3] // cycle e1 -> e2 -> e4 -> e1
+    let r2 = check(o2, d, CheckOptions { limits: default_limits(), local_check: false, projections: .None })
+    assert r2.verdict == .Inconclusive
+
+    let o3 = worked_example(d)
+    let r3 = check(o3, d, CheckOptions { limits: Limits { max_configs: 2, timeout_ns: 0 }, local_check: false, projections: .None })
+    assert r3.verdict == .Inconclusive
+}
+
+test "width" {
+    let d = checkout_dfa()
+    assert worked_example(d).width() == 2
+}
+
+test "strategies smoke" {
+    let d = checkout_dfa()
+    let o = worked_example(d)
+    let proj = new_projections(d)
+    let lim = default_limits()
+    let untimed = untimed_strategies()
+    assert untimed.len() == 4
+    for st in untimed {
+        let r = st.run(o, d, .Some(proj.clone()), lim, { _ => .Some(500) })
+        assert r.verdict == .Compatible
+    }
+    let timed = timed_strategies([0.5, 1.0, 2.0])
+    assert timed.len() == 4
+    assert timed[1].k_str == "0.5"
+    assert timed[2].k_str == "1"
+    assert timed[3].k_str == "2"
+    let r_ts = timed[0].run(o, d, .None, lim, { _ => .Some(500) })
+    assert r_ts.verdict == .Incompatible
+    let r_iv = timed[2].run(o, d, .None, lim, { _ => .Some(500) })
+    assert r_iv.verdict == .Inconclusive
+}

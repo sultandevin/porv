@@ -1,0 +1,1156 @@
+namespace conformance_eval
+
+// Port of internal/workflow from Go to Blood (1-to-1 algorithms and data structures).
+
+// Epsilon labels context events that do not change the model state.
+pub const EPSILON: i64 = -1
+
+// DFA is a compiled, possibly partial, deterministic automaton. Symbols and
+// states are dense integers; delta[q][a] is -1 when undefined.
+pub struct DFA {
+    pub states: Vec<str>
+    pub symbols: Vec<str>
+    pub owner: Vec<str>
+    pub event_type: Vec<str>
+    pub initial: u64
+    pub accepting: Vec<bool>
+    pub delta: Vec<Vec<i64>>
+}
+
+// SymbolOf returns the symbol index for a business event type, or EPSILON.
+pub fn DFA.symbol_of(d: DFA, event_type: str) -> i64 {
+    for i in 0..d.event_type.len() {
+        if d.event_type[i] == event_type {
+            return i.to_i64()
+        }
+    }
+    EPSILON
+}
+
+// Step applies a symbol; EPSILON leaves the state unchanged.
+pub fn DFA.step(d: DFA, q: i64, a: i64) -> i64 {
+    if a == EPSILON {
+        return q
+    }
+    d.delta[q.to_u64()][a.to_u64()]
+}
+
+// Accepts runs one word.
+pub fn DFA.accepts(d: DFA, word: [i64]) -> bool {
+    let q: i64 = d.initial.to_i64()
+    for a in word {
+        q = d.step(q, a)
+        if q < 0 {
+            return false
+        }
+    }
+    d.accepting[q.to_u64()]
+}
+
+priv fn dfa_closure(d: DFA, keep: Set<i64>, set: [bool]) -> Vec<bool> {
+    let out: Vec<bool> = Vec.with_capacity(set.len())
+    for in_set in set {
+        out.push(in_set)
+    }
+    let stack: Vec<u64> = []
+    for q in 0..out.len() {
+        if out[q] {
+            stack.push(q)
+        }
+    }
+    while stack.len() > 0 {
+        let last = stack.len() - 1
+        let q = stack[last]
+        stack.truncate(last)
+        for a in 0..d.delta[q].len() {
+            let to = d.delta[q][a]
+            if to >= 0 && !keep.contains(a.to_i64()) && !out[to.to_u64()] {
+                out[to.to_u64()] = true
+                stack.push(to.to_u64())
+            }
+        }
+    }
+    out
+}
+
+priv fn bool_set_key(set: [bool]) -> str {
+    let s: str = ""
+    for in_set in set {
+        if in_set {
+            s.push("1")
+        } else {
+            s.push("0")
+        }
+    }
+    s
+}
+
+priv fn project_add_state(
+    d: DFA,
+    mut p: DFA,
+    mut index: Map<str, u64>,
+    mut sets: Vec<Vec<bool>>,
+    move set: Vec<bool>,
+) -> u64 {
+    let k = bool_set_key(set)
+    if index.get_view(k) is .Some(i) {
+        return i
+    }
+    let id = sets.len()
+    let acc = false
+    for q in 0..set.len() {
+        acc = acc || (set[q] && d.accepting[q])
+    }
+    index.insert(k.clone(), id)
+    sets.push(move set)
+    p.states.push(move k)
+    p.accepting.push(acc)
+    p.delta.push(Vec.filled(d.symbols.len(), -1))
+    id
+}
+
+// Project builds a DFA for Proj(P, keep): symbols outside keep become silent
+// moves, and the resulting NFA is determinized by subset construction. The
+// projected DFA keeps the original symbol indexing; symbols outside keep have
+// no transitions and must not be fed to it.
+pub fn DFA.project(d: DFA, keep: Set<i64>) -> DFA {
+    let p = DFA {
+        states: []
+        symbols: d.symbols.clone()
+        owner: d.owner.clone()
+        event_type: d.event_type.clone()
+        initial: 0
+        accepting: []
+        delta: []
+    }
+    let index: Map<str, u64> = Map.new()
+    let sets: Vec<Vec<bool>> = []
+    let start: Vec<bool> = Vec.filled(d.states.len(), false)
+    start[d.initial] = true
+    p.initial = project_add_state(d, mut p, mut index, mut sets, dfa_closure(d, keep, start))
+    loop (i: u64 = 0) {
+        if i >= sets.len() {
+            break
+        }
+        for a in 0..d.symbols.len() {
+            if !keep.contains(a.to_i64()) {
+                continue
+            }
+            let next: Vec<bool> = Vec.filled(d.states.len(), false)
+            let any = false
+            for q in 0..sets[i].len() {
+                if sets[i][q] && d.delta[q][a] >= 0 {
+                    next[d.delta[q][a].to_u64()] = true
+                    any = true
+                }
+            }
+            if any {
+                let closed = dfa_closure(d, keep, next)
+                let to = project_add_state(d, mut p, mut index, mut sets, move closed)
+                p.delta[i][a] = to.to_i64()
+            }
+        }
+        continue(i + 1)
+    }
+    p
+}
+
+// Node is one normalized event in a workflow graph.
+pub struct Node {
+    pub id: str
+    pub service: str
+    pub symbol: i64
+    pub time: i64
+    pub has_time: bool
+    pub preds: Vec<u64>
+}
+
+// Observation is the causal graph G_w of one workflow plus its evidence gate.
+// Nodes are sorted by ID so candidate order, witnesses and the deterministic
+// topological comparator do not depend on export order.
+pub struct Observation {
+    pub key: str
+    pub nodes: Vec<Node>
+    pub complete: bool
+    pub issues: Vec<str>
+}
+
+// Bitset is a fixed-size set of node indexes.
+pub struct Bitset {
+    pub words: Vec<u64>
+}
+
+pub fn Bitset.new(n: u64) -> Bitset {
+    Bitset { words: Vec.filled((n + 63) / 64, 0) }
+}
+
+pub fn Bitset.has(b: Bitset, i: u64) -> bool {
+    (b.words[i / 64] & (1u64 << (i % 64))) != 0
+}
+
+pub fn Bitset.set(mut b: Bitset, i: u64) {
+    b.words[i / 64] |= 1u64 << (i % 64)
+}
+
+pub fn Bitset.clear(mut b: Bitset, i: u64) {
+    b.words[i / 64] &= ~(1u64 << (i % 64))
+}
+
+pub fn Bitset.or_with(mut b: Bitset, o: Bitset) {
+    for i in 0..b.words.len() {
+        b.words[i] |= o.words[i]
+    }
+}
+
+pub fn Bitset.count(b: Bitset) -> u64 {
+    let n: u64 = 0
+    for w in b.words {
+        n += std.u64.popcount(w)
+    }
+    n
+}
+
+// Succ returns successor lists.
+pub fn Observation.succ(o: Observation) -> Vec<Vec<u64>> {
+    let s: Vec<Vec<u64>> = Vec.with_capacity(o.nodes.len())
+    for _ in 0..o.nodes.len() {
+        s.push([])
+    }
+    for v in 0..o.nodes.len() {
+        for p in o.nodes[v].preds {
+            s[p].push(v)
+        }
+    }
+    s
+}
+
+// TopoOrder returns a topological order (Kahn, smallest index first) or None if
+// the graph has a cycle.
+pub fn Observation.topo_order(o: Observation) -> Option<Vec<u64>> {
+    let n = o.nodes.len()
+    let indeg: Vec<u64> = Vec.filled(n, 0)
+    for v in 0..n {
+        indeg[v] = o.nodes[v].preds.len()
+    }
+    let succ = o.succ()
+    let ready: Vec<u64> = []
+    for v in 0..n {
+        if indeg[v] == 0 {
+            ready.push(v)
+        }
+    }
+    let order: Vec<u64> = Vec.with_capacity(n)
+    while ready.len() > 0 {
+        ready.sort()
+        let v = ready[0]
+        let next_ready: Vec<u64> = ready.slice(1, ready.len())
+        ready = move next_ready
+        order.push(v)
+        for w in succ[v] {
+            indeg[w] -= 1
+            if indeg[w] == 0 {
+                ready.push(w)
+            }
+        }
+    }
+    if order.len() != n {
+        return .None
+    }
+    .Some(move order)
+}
+
+// Reach returns the strict reachability relation: reach[u].has(v) iff u < v.
+// It returns None for cyclic graphs.
+pub fn Observation.reach(o: Observation) -> Option<Vec<Bitset>> {
+    let .Some(order) = o.topo_order() else {
+        return .None
+    }
+    let n = o.nodes.len()
+    let reach: Vec<Bitset> = Vec.with_capacity(n)
+    for _ in 0..n {
+        reach.push(Bitset.new(0))
+    }
+    let succ = o.succ()
+    loop (i: u64 = n) {
+        if i == 0 {
+            break
+        }
+        let idx = i - 1
+        let u = order[idx]
+        let r = Bitset.new(n)
+        for w in succ[u] {
+            r.set(w)
+            r.or_with(reach[w])
+        }
+        reach[u] = move r
+        continue(idx)
+    }
+    .Some(move reach)
+}
+
+priv fn aug_try(reach: [Bitset], n: u64, mut match_r: Vec<i64>, u: u64, mut seen: Vec<bool>) -> bool {
+    for v in 0..n {
+        if reach[u].has(v) && !seen[v] {
+            seen[v] = true
+            if match_r[v] < 0 || aug_try(reach, n, mut match_r, match_r[v].to_u64(), mut seen) {
+                match_r[v] = u.to_i64()
+                return true
+            }
+        }
+    }
+    false
+}
+
+// Width is the size of the largest antichain of the reachability poset,
+// computed as n minus a maximum matching in the comparability bipartite graph
+// (Dilworth/Fulkerson). Returns -1 for cyclic graphs.
+pub fn Observation.width(o: Observation) -> i64 {
+    let .Some(reach) = o.reach() else {
+        return -1
+    }
+    let n = o.nodes.len()
+    let match_r: Vec<i64> = Vec.filled(n, -1)
+    let matching: u64 = 0
+    for u in 0..n {
+        let seen: Vec<bool> = Vec.filled(n, false)
+        if aug_try(reach, n, mut match_r, u, mut seen) {
+            matching += 1
+        }
+    }
+    (n - matching).to_i64()
+}
+
+// Gate returns a reason when the evidence does not allow a decision.
+pub fn Observation.gate(o: Observation) -> str {
+    if o.issues.len() > 0 {
+        return "evidence: ${o.issues[0]}"
+    }
+    if !o.complete {
+        return "evidence: completeness not established"
+    }
+    if o.topo_order().is_none() {
+        return "evidence: causal graph has a cycle"
+    }
+    ""
+}
+
+@derive(Copy, Eq, Ord, Hash, Show)
+pub enum Verdict {
+    Compatible
+    Incompatible
+    Inconclusive
+}
+
+pub fn Verdict.as_str(v: Verdict) -> str {
+    match v {
+        .Compatible => "compatible"
+        .Incompatible => "incompatible"
+        .Inconclusive => "inconclusive"
+    }
+}
+
+// Limits bound one search. The first limit reached stops it with an
+// inconclusive verdict, never with a rejection.
+@derive(Copy, Eq)
+pub struct Limits {
+    pub max_configs: i64
+    pub timeout_ns: u64
+}
+
+// DefaultLimits are the prospective targets in Bab III: 10 s or 10^6
+// configurations per workflow.
+pub fn default_limits() -> Limits {
+    Limits { max_configs: 1_000_000, timeout_ns: 10_000_000_000 }
+}
+
+pub struct CheckResult {
+    pub verdict: Verdict
+    pub reason: str
+    pub witness: Vec<str>
+    pub configurations: i64
+    pub local_service: str
+}
+
+// Poset is the minimal input of the search core.
+pub struct Poset {
+    pub preds: Vec<Vec<u64>>
+    pub labels: Vec<i64>
+}
+
+priv struct Searcher {
+    max_configs: i64
+    timeout_ns: u64
+    deadline_ns: u64
+    succ: Vec<Vec<u64>>
+    remaining: Vec<i64>
+    set: Bitset
+    path: Vec<u64>
+    use_small: bool
+    small: Set<u64>
+    large: Set<str>
+    configs: i64
+    cutoff: str
+}
+
+priv fn search_large_key(set: Bitset, q: i64) -> str {
+    let b: Vec<u8> = Vec.with_capacity(8 * set.words.len() + 4)
+    for w in set.words {
+        b.push_u64_le(w)
+    }
+    b.push_u32_le(q.to_u32())
+    std.text.to_hex(b)
+}
+
+priv fn searcher_seen(mut s: Searcher, q: i64) -> bool {
+    if s.use_small {
+        let k: u64 = s.set.words[0] | (q.to_u64() << 58)
+        return !s.small.insert(k)
+    }
+    let k = search_large_key(s.set, q)
+    !s.large.insert(k)
+}
+
+priv fn searcher_dfs(p: Poset, d: DFA, mut s: Searcher, q: i64) -> bool {
+    if searcher_seen(mut s, q) {
+        return false
+    }
+    s.configs += 1
+    if s.configs > s.max_configs {
+        s.cutoff = "resource: configuration limit"
+        return false
+    }
+    if (s.configs & 4095) == 0 && s.timeout_ns > 0 && std.perf.now_ns() > s.deadline_ns {
+        s.cutoff = "resource: time limit"
+        return false
+    }
+    let n = p.labels.len()
+    if s.path.len() == n {
+        return d.accepting[q.to_u64()]
+    }
+    for v in 0..n {
+        if s.set.has(v) || s.remaining[v] != 0 {
+            continue
+        }
+        let q2 = d.step(q, p.labels[v])
+        if q2 < 0 {
+            continue
+        }
+        s.set.set(v)
+        for i in 0..s.succ[v].len() {
+            let w = s.succ[v][i]
+            s.remaining[w] -= 1
+        }
+        s.path.push(v)
+        if searcher_dfs(p, d, mut s, q2) {
+            return true
+        }
+        if s.cutoff != "" {
+            return false
+        }
+        s.path.truncate(s.path.len() - 1)
+        for i in 0..s.succ[v].len() {
+            let w = s.succ[v][i]
+            s.remaining[w] += 1
+        }
+        s.set.clear(v)
+    }
+    false
+}
+
+priv struct SearchOutcome {
+    found: bool
+    witness: Vec<u64>
+    configs: i64
+    cutoff: str
+}
+
+// search explores configurations (S, q) depth-first in ascending node order,
+// memoizing dead ends. It returns the first accepted linear extension found.
+priv fn search(p: Poset, d: DFA, lim: Limits) -> SearchOutcome {
+    let n = p.labels.len()
+    let max_configs = if lim.max_configs <= 0 { std.i64.MAX } else { lim.max_configs }
+    let deadline_ns: u64 = if lim.timeout_ns > 0 {
+        std.u64.wrapping_add(std.perf.now_ns(), lim.timeout_ns)
+    } else {
+        0
+    }
+    let remaining: Vec<i64> = Vec.filled(n, 0)
+    let succ: Vec<Vec<u64>> = Vec.with_capacity(n)
+    for _ in 0..n {
+        succ.push([])
+    }
+    for v in 0..p.preds.len() {
+        remaining[v] = p.preds[v].len().to_i64()
+        for u in p.preds[v] {
+            succ[u].push(v)
+        }
+    }
+    let use_small = n <= 58 && d.states.len() < 32
+    let set = if use_small && n == 0 {
+        Bitset { words: Vec.filled(1, 0) }
+    } else {
+        Bitset.new(n)
+    }
+    let s = Searcher {
+        max_configs
+        timeout_ns: lim.timeout_ns
+        deadline_ns
+        succ
+        remaining
+        set
+        path: []
+        use_small
+        small: Set.new()
+        large: Set.new()
+        configs: 0
+        cutoff: ""
+    }
+    let ok = searcher_dfs(p, d, mut s, d.initial.to_i64())
+    if ok {
+        return SearchOutcome {
+            found: true
+            witness: s.path.clone()
+            configs: s.configs
+            cutoff: ""
+        }
+    }
+    SearchOutcome {
+        found: false
+        witness: []
+        configs: s.configs
+        cutoff: s.cutoff
+    }
+}
+
+priv fn full_poset(o: Observation) -> Poset {
+    let preds: Vec<Vec<u64>> = Vec.with_capacity(o.nodes.len())
+    let labels: Vec<i64> = Vec.with_capacity(o.nodes.len())
+    for n in o.nodes {
+        preds.push(n.preds.clone())
+        labels.push(n.symbol)
+    }
+    Poset { preds, labels }
+}
+
+// Projections caches Proj(P, Sigma_l) per owning service.
+pub struct Projections {
+    pub map: Map<str, DFA>
+}
+
+pub fn new_projections(d: DFA) -> Projections {
+    let owned: Map<str, Set<i64>> = Map.new()
+    for a in 0..d.owner.len() {
+        let svc = d.owner[a].clone()
+        let sym = a.to_i64()
+        let _ = owned.update_or_insert(
+            move svc,
+            { =>
+                let ks: Set<i64> = Set.new()
+                ks.insert(sym)
+                ks
+            },
+            { mut ks =>
+                let _ = ks.insert(sym)
+            },
+        )
+    }
+    let m: Map<str, DFA> = Map.new()
+    owned.for_each { svc, keep =>
+        m.insert(svc.clone(), d.project(keep))
+    }
+    Projections { map: move m }
+}
+
+// CheckOptions select the main verifier's variants.
+pub struct CheckOptions {
+    pub limits: Limits
+    pub local_check: bool
+    pub projections: Option<Projections>
+}
+
+priv struct LocalCheckOutcome {
+    service: str
+    configs: i64
+}
+
+// local_check runs the semi-centralized local step: each service's business
+// events, ordered by induced reachability, must have an order accepted by the
+// projected DFA. A rejection is sound for the global question.
+priv fn local_check(
+    o: Observation,
+    d: DFA,
+    proj: Projections,
+    reach: [Bitset],
+    lim: Limits,
+) -> LocalCheckOutcome {
+    let services: Vec<str> = Vec.with_capacity(proj.map.len())
+    proj.map.for_each { svc, _ =>
+        services.push(svc.clone())
+    }
+    services.sort()
+    let configs: i64 = 0
+    for svc in services {
+        let .Some(pd) = proj.map.get_view(svc) else {
+            continue
+        }
+        let members: Vec<u64> = []
+        for v in 0..o.nodes.len() {
+            let sym = o.nodes[v].symbol
+            if sym != EPSILON && d.owner[sym.to_u64()] == svc {
+                members.push(v)
+            }
+        }
+        let preds: Vec<Vec<u64>> = Vec.with_capacity(members.len())
+        let labels: Vec<i64> = Vec.with_capacity(members.len())
+        for i in 0..members.len() {
+            let v = members[i]
+            labels.push(o.nodes[v].symbol)
+            let ps: Vec<u64> = []
+            for j in 0..members.len() {
+                let u = members[j]
+                if reach[u].has(v) {
+                    ps.push(j)
+                }
+            }
+            preds.push(move ps)
+        }
+        let p = Poset { preds, labels }
+        let out = search(p, pd, lim)
+        configs += out.configs
+        if !out.found && out.cutoff == "" {
+            return LocalCheckOutcome { service: svc.clone(), configs }
+        }
+    }
+    LocalCheckOutcome { service: "", configs }
+}
+
+// Check is the main verifier: existential conformance with an optional local
+// per-service check first.
+pub fn check(o: Observation, d: DFA, opt: CheckOptions) -> CheckResult {
+    let reason = o.gate()
+    if reason != "" {
+        return CheckResult {
+            verdict: .Inconclusive
+            reason
+            witness: []
+            configurations: 0
+            local_service: ""
+        }
+    }
+    let configs: i64 = 0
+    if opt.local_check {
+        let .Some(reach) = o.reach() else {
+            return CheckResult {
+                verdict: .Inconclusive
+                reason: "evidence: causal graph has a cycle"
+                witness: []
+                configurations: 0
+                local_service: ""
+            }
+        }
+        let lc = if opt.projections is .Some(proj) {
+            local_check(o, d, proj, reach, opt.limits)
+        } else {
+            let proj = new_projections(d)
+            local_check(o, d, proj, reach, opt.limits)
+        }
+        configs += lc.configs
+        if lc.service != "" {
+            return CheckResult {
+                verdict: .Incompatible
+                reason: "local: no order of ${lc.service} events is accepted by its projection"
+                witness: []
+                configurations: configs
+                local_service: lc.service
+            }
+        }
+    }
+    let out = search(full_poset(o), d, opt.limits)
+    configs += out.configs
+    if out.found {
+        let ids: Vec<str> = Vec.with_capacity(out.witness.len())
+        for v in out.witness {
+            ids.push(o.nodes[v].id.clone())
+        }
+        return CheckResult {
+            verdict: .Compatible
+            reason: "witness found"
+            witness: move ids
+            configurations: configs
+            local_service: ""
+        }
+    }
+    if out.cutoff != "" {
+        return CheckResult {
+            verdict: .Inconclusive
+            reason: out.cutoff
+            witness: []
+            configurations: configs
+            local_service: ""
+        }
+    }
+    CheckResult {
+        verdict: .Incompatible
+        reason: "exhaustive: no causally compatible order is accepted"
+        witness: []
+        configurations: configs
+        local_service: ""
+    }
+}
+
+// Multitrace is the Weil-Kennedy centralized comparator: the same search with
+// every cross-service edge removed, so only local execution order remains.
+pub fn multitrace(o: Observation, d: DFA, lim: Limits) -> CheckResult {
+    let reason = o.gate()
+    if reason != "" {
+        return CheckResult {
+            verdict: .Inconclusive
+            reason
+            witness: []
+            configurations: 0
+            local_service: ""
+        }
+    }
+    let local_nodes: Vec<Node> = Vec.with_capacity(o.nodes.len())
+    for v in 0..o.nodes.len() {
+        let n = o.nodes[v]
+        let kept_preds: Vec<u64> = []
+        for u in n.preds {
+            if o.nodes[u].service == n.service {
+                kept_preds.push(u)
+            }
+        }
+        local_nodes.push(Node {
+            id: n.id.clone()
+            service: n.service.clone()
+            symbol: n.symbol
+            time: n.time
+            has_time: n.has_time
+            preds: move kept_preds
+        })
+    }
+    let local = Observation {
+        key: o.key.clone()
+        nodes: move local_nodes
+        complete: o.complete
+        issues: o.issues.clone()
+    }
+    check(local, d, CheckOptions { limits: lim, local_check: false, projections: .None })
+}
+
+priv fn word_result(o: Observation, d: DFA, order: [u64], reason: str) -> CheckResult {
+    let word: Vec<i64> = []
+    let ids: Vec<str> = []
+    for v in order {
+        if o.nodes[v].symbol != EPSILON {
+            word.push(o.nodes[v].symbol)
+        }
+        ids.push(o.nodes[v].id.clone())
+    }
+    if d.accepts(word) {
+        return CheckResult {
+            verdict: .Compatible
+            reason: reason.clone()
+            witness: move ids
+            configurations: 0
+            local_service: ""
+        }
+    }
+    CheckResult {
+        verdict: .Incompatible
+        reason: "$reason; the single order is rejected"
+        witness: []
+        configurations: 0
+        local_service: ""
+    }
+}
+
+// Topological runs one deterministic topological order (Kahn, smallest ID
+// first) on the same causal graph and does not try alternatives.
+pub fn topological(o: Observation, d: DFA) -> CheckResult {
+    let reason = o.gate()
+    if reason != "" {
+        return CheckResult {
+            verdict: .Inconclusive
+            reason
+            witness: []
+            configurations: 0
+            local_service: ""
+        }
+    }
+    let .Some(order) = o.topo_order() else {
+        return CheckResult {
+            verdict: .Inconclusive
+            reason: "evidence: causal graph has a cycle"
+            witness: []
+            configurations: 0
+            local_service: ""
+        }
+    }
+    word_result(o, d, order, "deterministic topological order")
+}
+
+priv fn business(o: Observation) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for v in 0..o.nodes.len() {
+        if o.nodes[v].symbol != EPSILON {
+            out.push(v)
+        }
+    }
+    out
+}
+
+priv fn cmp_time_id(o: Observation, a_idx: u64, b_idx: u64) -> Ordering {
+    let a = o.nodes[a_idx]
+    let b = o.nodes[b_idx]
+    if a.time < b.time {
+        return .Less
+    }
+    if a.time > b.time {
+        return .Greater
+    }
+    std.text.cmp(a.id, b.id)
+}
+
+priv fn contradicts(o: Observation, order: [u64]) -> bool {
+    let .Some(reach) = o.reach() else {
+        return false
+    }
+    let pos: Vec<i64> = Vec.filled(o.nodes.len(), -1)
+    for i in 0..order.len() {
+        pos[order[i]] = i.to_i64()
+    }
+    for u in order {
+        for v in order {
+            if reach[u].has(v) && pos[u] > pos[v] {
+                return true
+            }
+        }
+    }
+    false
+}
+
+// Timestamp sorts business events by physical timestamp (ties by ID) and runs
+// that one word. It ignores the causal graph and never repairs the order.
+pub fn timestamp(o: Observation, d: DFA) -> CheckResult {
+    let reason = o.gate()
+    if reason != "" {
+        return CheckResult {
+            verdict: .Inconclusive
+            reason
+            witness: []
+            configurations: 0
+            local_service: ""
+        }
+    }
+    let ev = business(o)
+    for v in ev {
+        if !o.nodes[v].has_time {
+            return CheckResult {
+                verdict: .Inconclusive
+                reason: "timestamp missing on ${o.nodes[v].id}"
+                witness: []
+                configurations: 0
+                local_service: ""
+            }
+        }
+    }
+    ev.sort_by { i, j => cmp_time_id(o, i, j) }
+    let r = word_result(o, d, ev, "raw timestamp order")
+    if contradicts(o, ev) {
+        r.reason.push("; contradicts a recorded causal edge")
+    }
+    r
+}
+
+// Interval is the conservative timestamp comparator. Each business event e has
+// interval [t_e - k*eps_e, t_e + k*eps_e]; it decides only when the intervals fix
+// one total order, otherwise it abstains.
+pub fn interval(o: Observation, d: DFA, bound: Node -> Option<i64>, k: f64) -> CheckResult {
+    let reason = o.gate()
+    if reason != "" {
+        return CheckResult {
+            verdict: .Inconclusive
+            reason
+            witness: []
+            configurations: 0
+            local_service: ""
+        }
+    }
+    let ev = business(o)
+    let eps: Vec<f64> = Vec.filled(o.nodes.len(), 0.0)
+    for v in ev {
+        let n = o.nodes[v]
+        let b_opt = bound(n)
+        if !n.has_time || b_opt.is_none() {
+            return CheckResult {
+                verdict: .Inconclusive
+                reason: "interval: timestamp or clock bound missing on ${n.id}"
+                witness: []
+                configurations: 0
+                local_service: ""
+            }
+        }
+        eps[v] = k * (b_opt ?? 0).to_f64()
+    }
+    ev.sort_by { i, j => cmp_time_id(o, i, j) }
+    for i in 0..ev.len() {
+        if i + 1 >= ev.len() {
+            break
+        }
+        let a = ev[i]
+        let b = ev[i + 1]
+        if !(o.nodes[a].time.to_f64() + eps[a] < o.nodes[b].time.to_f64() - eps[b]) {
+            return CheckResult {
+                verdict: .Inconclusive
+                reason: "interval: order of ${o.nodes[a].id} and ${o.nodes[b].id} is ambiguous"
+                witness: []
+                configurations: 0
+                local_service: ""
+            }
+        }
+    }
+    word_result(o, d, ev, "interval timestamp order")
+}
+
+// Oracles
+
+pub struct EnumOutcome {
+    pub accepted: i64
+    pub total: i64
+    pub complete: bool
+}
+
+priv struct EnumState {
+    used: Vec<bool>
+    word: Vec<i64>
+    accepted: i64
+    total: i64
+    max_orders: i64
+}
+
+priv fn enum_walk(o: Observation, d: DFA, mut st: EnumState) -> bool {
+    let n = o.nodes.len()
+    if st.word.len() == n {
+        st.total += 1
+        if d.accepts(st.word) {
+            st.accepted += 1
+        }
+        return st.total < st.max_orders
+    }
+    for v in 0..n {
+        if st.used[v] {
+            continue
+        }
+        let ready = true
+        for u in o.nodes[v].preds {
+            ready = ready && st.used[u]
+        }
+        if !ready {
+            continue
+        }
+        st.used[v] = true
+        st.word.push(o.nodes[v].symbol)
+        let ok = enum_walk(o, d, mut st)
+        st.word.truncate(st.word.len() - 1)
+        st.used[v] = false
+        if !ok {
+            return false
+        }
+    }
+    true
+}
+
+// EnumerateOrders walks every linear extension with no memoization and counts
+// how many are accepted. complete is false when max_orders was reached first.
+pub fn enumerate_orders(o: Observation, d: DFA, max_orders: i64) -> EnumOutcome {
+    let n = o.nodes.len()
+    let st = EnumState {
+        used: Vec.filled(n, false)
+        word: Vec.with_capacity(n)
+        accepted: 0
+        total: 0
+        max_orders
+    }
+    let complete = enum_walk(o, d, mut st)
+    EnumOutcome {
+        accepted: st.accepted
+        total: st.total
+        complete
+    }
+}
+
+pub struct CountOutcome {
+    pub accepted: f64
+    pub total: f64
+    pub final_states: Vec<f64>
+}
+
+priv struct CountEntry {
+    set: Bitset
+    counts: Vec<f64>
+    paths: f64
+}
+
+priv fn count_key(b: Bitset) -> str {
+    let s: Vec<u8> = Vec.with_capacity(8 * b.words.len())
+    for w in b.words {
+        s.push_u64_le(w)
+    }
+    std.text.to_hex(s)
+}
+
+// CountExtensions counts all linear extensions and the accepted ones by a
+// breadth-first dynamic program over order ideals. Counts are f64, exact
+// below 2^53, which covers every main-profile cell (n <= 20).
+pub fn count_extensions(o: Observation, d: DFA) -> CountOutcome {
+    let n = o.nodes.len()
+    let nq = d.states.len()
+    let start_counts: Vec<f64> = Vec.filled(nq, 0.0)
+    start_counts[d.initial] = 1.0
+    let start_set = Bitset.new(n)
+    let start_key = count_key(start_set)
+    let level: Map<str, CountEntry> = Map.new()
+    level.insert(
+        move start_key,
+        CountEntry { set: move start_set, counts: move start_counts, paths: 1.0 },
+    )
+    for _ in 0..n {
+        let next: Map<str, CountEntry> = Map.new()
+        level.for_each { _, e =>
+            for v in 0..n {
+                if e.set.has(v) {
+                    continue
+                }
+                let ready = true
+                for u in o.nodes[v].preds {
+                    ready = ready && e.set.has(u)
+                }
+                if !ready {
+                    continue
+                }
+                let s = e.set.clone()
+                s.set(v)
+                let k = count_key(s)
+                let sym = o.nodes[v].symbol
+                let _ = next.update_or_insert(
+                    move k,
+                    { =>
+                        let cs: Vec<f64> = Vec.filled(nq, 0.0)
+                        for q in 0..e.counts.len() {
+                            let c = e.counts[q]
+                            if c == 0.0 {
+                                continue
+                            }
+                            let q2 = d.step(q.to_i64(), sym)
+                            if q2 >= 0 {
+                                cs[q2.to_u64()] += c
+                            }
+                        }
+                        CountEntry { set: s.clone(), counts: move cs, paths: e.paths }
+                    },
+                    { mut t =>
+                        t.paths += e.paths
+                        for q in 0..e.counts.len() {
+                            let c = e.counts[q]
+                            if c == 0.0 {
+                                continue
+                            }
+                            let q2 = d.step(q.to_i64(), sym)
+                            if q2 >= 0 {
+                                t.counts[q2.to_u64()] += c
+                            }
+                        }
+                    },
+                )
+            }
+        }
+        level = move next
+    }
+    let final_states: Vec<f64> = Vec.filled(nq, 0.0)
+    let accepted: f64 = 0.0
+    let total: f64 = 0.0
+    level.for_each { _, e =>
+        total += e.paths
+        for q in 0..e.counts.len() {
+            let c = e.counts[q]
+            final_states[q] += c
+            if d.accepting[q] {
+                accepted += c
+            }
+        }
+    }
+    CountOutcome { accepted, total, final_states }
+}
+
+// Strategies
+
+@derive(Copy, Eq, Show)
+pub enum StrategyKind {
+    Existential
+    ExistentialNoLocal
+    Multitrace
+    Topological
+    Timestamp
+    Interval
+}
+
+// Strategy is one way to decide conformance, under the name used in the
+// experiment CSV files.
+pub struct Strategy {
+    pub kind: StrategyKind
+    pub name: str
+    pub k_str: str
+    pub k_val: f64
+}
+
+pub fn format_k(k: f64) -> str {
+    let s: str = ""
+    std.text.push_f64_shortest_compact(mut s, k)
+    s
+}
+
+// UntimedStrategies returns the strategies that ignore timestamps.
+pub fn untimed_strategies() -> Vec<Strategy> {
+    [
+        Strategy { kind: .Existential, name: "existential", k_str: "", k_val: 0.0 },
+        Strategy { kind: .ExistentialNoLocal, name: "existential_nolocal", k_str: "", k_val: 0.0 },
+        Strategy { kind: .Multitrace, name: "multitrace", k_str: "", k_val: 0.0 },
+        Strategy { kind: .Topological, name: "topological", k_str: "", k_val: 0.0 },
+    ]
+}
+
+// TimedStrategies returns the strategies that read timestamps: the raw
+// timestamp order, then one interval comparator per multiplier in ks.
+pub fn timed_strategies(ks: [f64]) -> Vec<Strategy> {
+    let out: Vec<Strategy> = [
+        Strategy { kind: .Timestamp, name: "timestamp", k_str: "", k_val: 0.0 },
+    ]
+    for k in ks {
+        out.push(Strategy {
+            kind: .Interval
+            name: "interval"
+            k_str: format_k(k)
+            k_val: k
+        })
+    }
+    out
+}
+
+pub fn Strategy.run(
+    st: Strategy,
+    o: Observation,
+    d: DFA,
+    move proj: Option<Projections>,
+    lim: Limits,
+    bound: Node -> Option<i64>,
+) -> CheckResult {
+    match st.kind {
+        .Existential => check(o, d, CheckOptions { limits: lim, local_check: true, projections: move proj })
+        .ExistentialNoLocal => check(o, d, CheckOptions { limits: lim, local_check: false, projections: .None })
+        .Multitrace => multitrace(o, d, lim)
+        .Topological => topological(o, d)
+        .Timestamp => timestamp(o, d)
+        .Interval => interval(o, d, bound, st.k_val)
+    }
+}

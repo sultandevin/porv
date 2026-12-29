@@ -1,0 +1,199 @@
+namespace conformance_eval
+
+// Port of internal/synth/synth_test.go plus Go parity verification.
+
+// Randomized agreement between the memoized search, the local check, the
+// enumeration oracle and the ideal-counting oracle on small graphs.
+test "search agrees with oracles" {
+    let classes: Vec<str> = [CLASS_ALL, CLASS_NONE, CLASS_MIXED]
+    let cases: i64 = 0
+    for n_u in 2..=8 {
+        let n = n_u.to_i64()
+        for w_u in 1..=4 {
+            let w = w_u.to_i64()
+            if w > n {
+                break
+            }
+            for class in classes {
+                for seed_u in 0..6 {
+                    let seed = seed_u.to_i64()
+                    let spec = SynthSpec {
+                        n
+                        w
+                        states: 4
+                        class: class.clone()
+                        density: 0.0
+                        seed: seed * 1000 + (n * 10 + w)
+                    }
+                    let c_opt: Option<SynthCase> = try {
+                        .Some(generate(spec, 200)?)
+                    } catch {
+                        SynthError { .. } => .None
+                    }
+                    let .Some(c) = c_opt else {
+                        continue
+                    }
+                    cases += 1
+                    let eo = enumerate_orders(c.obs, c.dfa, 1_000_000)
+                    assert eo.complete
+                    assert eo.accepted.to_f64() == c.accepted
+                    assert eo.total.to_f64() == c.total
+
+                    let want: Verdict = if eo.accepted > 0 { .Compatible } else { .Incompatible }
+                    assert want == c.label
+
+                    let proj = new_projections(c.dfa)
+                    let plain = check(c.obs, c.dfa, CheckOptions {
+                        limits: default_limits()
+                        local_check: false
+                        projections: .None
+                    })
+                    let local = check(c.obs, c.dfa, CheckOptions {
+                        limits: default_limits()
+                        local_check: true
+                        projections: .Some(proj)
+                    })
+                    assert plain.verdict == want
+                    assert local.verdict == want
+
+                    if plain.verdict == .Compatible {
+                        let index: Map<str, u64> = Map.new()
+                        for i in 0..c.obs.nodes.len() {
+                            index.insert(c.obs.nodes[i].id.clone(), i)
+                        }
+                        let word: Vec<i64> = []
+                        for id in plain.witness {
+                            if index.get_view(id) is .Some(idx) {
+                                word.push(c.obs.nodes[idx].symbol)
+                            } else {
+                                assert false
+                            }
+                        }
+                        assert c.dfa.accepts(word)
+                    }
+
+                    let mt = multitrace(c.obs, c.dfa, default_limits())
+                    if want == .Compatible {
+                        assert mt.verdict == .Compatible
+                    }
+
+                    let topo = topological(c.obs, c.dfa)
+                    if class == CLASS_ALL {
+                        assert topo.verdict == .Compatible
+                    }
+                    if class == CLASS_NONE {
+                        assert topo.verdict == .Incompatible
+                    }
+                }
+            }
+        }
+    }
+    assert cases >= 200
+}
+
+test "main profile cells are feasible" {
+    let ns: Vec<i64> = [4, 8, 12, 16, 20]
+    let ws: Vec<i64> = [1, 2, 4]
+    let classes: Vec<str> = [CLASS_ALL, CLASS_NONE, CLASS_MIXED]
+    for n in ns {
+        for w in ws {
+            for class in classes {
+                if w > n || (w == 1 && class == CLASS_MIXED) {
+                    continue
+                }
+                let spec = SynthSpec {
+                    n
+                    w
+                    states: 8
+                    class: class.clone()
+                    density: 0.0
+                    seed: n * 100 + w
+                }
+                let c = generate(spec, 2000) catch {
+                    SynthError { .. } => {
+                        assert false
+                        return
+                    }
+                }
+                let r = check(c.obs, c.dfa, CheckOptions {
+                    limits: default_limits()
+                    local_check: true
+                    projections: .Some(new_projections(c.dfa))
+                })
+                assert r.verdict == c.label
+            }
+        }
+    }
+}
+
+test "go parity seed 20261222" {
+    let spec = SynthSpec {
+        n: 8
+        w: 2
+        states: 4
+        class: CLASS_MIXED
+        density: 0.0
+        seed: 20261222
+    }
+    let c = generate(spec, 2000) catch {
+        SynthError { .. } => {
+            assert false
+            return
+        }
+    }
+    assert c.tries == 3
+    assert c.width == 2
+    assert c.accepted == 7.0
+    assert c.total == 36.0
+    assert c.label == .Compatible
+    let expected_order: Vec<i64> = [2, 7, 6, 0, 5, 4, 3, 1]
+    assert c.order.len() == expected_order.len()
+    for i in 0..expected_order.len() {
+        assert c.order[i] == expected_order[i]
+    }
+    let expected_ids: Vec<str> = ["e000", "e001", "e002", "e003", "e004", "e005", "e006", "e007"]
+    let expected_svcs: Vec<str> = ["s1", "s1", "s0", "s0", "s1", "s1", "s1", "s0"]
+    let expected_syms: Vec<i64> = [2, 3, 1, 0, 2, 3, 3, 0]
+    let expected_preds: Vec<Vec<u64>> = [[6], [4], [], [4, 6, 7], [5], [0], [], [2]]
+    for i in 0..8 {
+        let nd = c.obs.nodes[i]
+        assert nd.id == expected_ids[i]
+        assert nd.service == expected_svcs[i]
+        assert nd.symbol == expected_syms[i]
+        assert nd.preds.len() == expected_preds[i].len()
+        for j in 0..nd.preds.len() {
+            assert nd.preds[j] == expected_preds[i][j]
+        }
+    }
+    let expected_acc: Vec<bool> = [true, true, false, false]
+    assert c.dfa.accepting.len() == 4
+    for q in 0..4 {
+        assert c.dfa.accepting[q] == expected_acc[q]
+    }
+
+    let clk = SynthClock { mean_gap: 100.0, offset: 50, resolution: 5 }
+    let bounds = clk.apply(mut c, 99999)
+    assert bounds.get_view("s0") == .Some(5)
+    assert bounds.get_view("s1") == .Some(55)
+    let expected_times: Vec<i64> = [243, 623, 8, 370, 407, 400, 210, 136]
+    for i in 0..8 {
+        assert c.obs.nodes[i].has_time
+        assert c.obs.nodes[i].time == expected_times[i]
+    }
+
+    let c2 = generate(spec, 2000) catch {
+        SynthError { .. } => {
+            assert false
+            return
+        }
+    }
+    let clk2 = SynthClock { mean_gap: 10.0, offset: 0, resolution: 0 }
+    let bounds2 = clk2.apply(mut c2, 42)
+    assert bounds2.get_view("s0") == .Some(0)
+    assert bounds2.get_view("s1") == .Some(0)
+    let expected_times2: Vec<i64> = [11, 32, 4, 31, 22, 12, 7, 6]
+    for i in 0..8 {
+        assert c2.obs.nodes[i].has_time
+        assert c2.obs.nodes[i].time == expected_times2[i]
+    }
+}
